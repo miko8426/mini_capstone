@@ -8,7 +8,7 @@ $periodQuery = http_build_query(array_intersect_key($query, array_flip(['date_fr
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h5 class="mb-1">PDF Reports</h5>
-        <p class="text-muted mb-0">Reports are generated from database records and immutable historical snapshots, with restrictions applied to your role.</p>
+        <p class="text-muted mb-0">Reports are generated from database records and immutable historical snapshots, with restrictions applied to your role. They open in your browser's PDF viewer first, where you can read them and then download.</p>
     </div>
 </div>
 
@@ -85,8 +85,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         <?php else: ?>Totals and breakdowns generated from saved consumption snapshots.
                         <?php endif; ?>
                     </p>
-                    <a class="btn btn-success mt-auto" href="/reports/generate?<?= View::e(http_build_query(array_merge($query, ['type' => $key]))) ?>">
-                        <i class="bi bi-download me-1"></i>Generate PDF
+                    <a class="btn btn-success mt-auto" href="/reports/generate?<?= View::e(http_build_query(array_merge($query, ['type' => $key]))) ?>" target="_blank" rel="noopener">
+                        <i class="bi bi-eye me-1"></i>View PDF
                     </a>
                 </div>
             </div>

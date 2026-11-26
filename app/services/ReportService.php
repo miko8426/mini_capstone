@@ -63,8 +63,10 @@ class ReportService
             default => $pdf->MultiCell(0, 6, 'Unknown report type.'),
         };
 
+        // 'I' streams the PDF inline so the browser's viewer opens it first;
+        // the viewer's own download button saves it with this filename.
         $filename = 'eco-metrics-' . $type . '-' . date('Ymd-His') . '.pdf';
-        $pdf->Output('D', $filename);
+        $pdf->Output('I', $filename);
     }
 
     /** @param array<string, mixed> $filters */
