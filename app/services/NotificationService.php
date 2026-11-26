@@ -8,25 +8,48 @@ use App\Models\ConsumptionSnapshot;
 use App\Models\Database;
 use App\Models\Notification;
 use App\Models\Threshold;
+use DateTimeImmutable;
+use PDO;
 
 /**
  * Monitors consumption against administrator-configured thresholds and
  * generates one alert per user, threshold and reporting period.
+ *
+ * Two inputs are evaluated: the recorded totals of a closed month, and the
+ * live month-to-date estimate projected to the end of the open month. The
+ * second is the burn rate: it warns before the month is over instead of after
+ * the limit has already been passed on paper.
  */
 class NotificationService
 {
+    /** Schedules the live projection can watch; an appliance scope is priced by `evaluate()` instead. */
+    private const PROJECTED_SCOPES = ['campus', 'office'];
+
+    /**
+     * Separates a projected alert from the confirmed one for the same month in
+     * `notifications.period_key`, so neither suppresses the other through the
+     * table's user/threshold/period unique key.
+     */
+    private const PROJECTION_PERIOD_SUFFIX = ':projected';
+
     private Threshold $thresholds;
     private ConsumptionSnapshot $snapshots;
     private Notification $notifications;
+    private ApplianceEstimateService $estimates;
+    private PDO $pdo;
 
     public function __construct(
         ?Threshold $thresholds = null,
         ?ConsumptionSnapshot $snapshots = null,
-        ?Notification $notifications = null
+        ?Notification $notifications = null,
+        ?ApplianceEstimateService $estimates = null,
+        ?PDO $pdo = null
     ) {
         $this->thresholds = $thresholds ?? new Threshold();
         $this->snapshots = $snapshots ?? new ConsumptionSnapshot();
         $this->notifications = $notifications ?? new Notification();
+        $this->estimates = $estimates ?? new ApplianceEstimateService();
+        $this->pdo = $pdo ?? Database::getInstance()->getConnection();
     }
 
     /**
@@ -97,6 +120,158 @@ class NotificationService
     }
 
     /**
+     * Check the open month's burn rate against every campus and office
+     * threshold and alert the recipients that are on course to cross one.
+     *
+     * The projection is the live month-to-date estimate scaled to a full month:
+     *
+     *   projected = month-to-date kWh / elapsed days x days in month
+     *
+     * so it uses the same accrual, lifecycle and per-day pricing as the cards
+     * on the Dashboard. It assumes the current rate of use continues - an
+     * appliance added later, or one switched off, changes the real figure - and
+     * the notification says it is a projection rather than a recorded total.
+     *
+     * One alert per recipient, threshold and month is guaranteed by the
+     * `notifications` unique key; the period key carries a `:projected` suffix
+     * so this warning never blocks the confirmed alert for the same month.
+     * Nothing is raised before a whole day has elapsed: a few hours of the 1st
+     * is not a burn rate.
+     *
+     * @param array<string, mixed> $filters Scope the check is limited to (campus_id/office_id), normally `Auth::scope()`.
+     * @return array{checked: int, created: int, projected: array<int, array<string, mixed>>}
+     */
+    public function evaluateProjection(array $filters = [], ?string $asOf = null): array
+    {
+        $now = new DateTimeImmutable($asOf ?? 'now');
+        $monthStart = new DateTimeImmutable($now->format('Y-m-01'));
+        $daysInMonth = (int) $now->format('t');
+        $elapsedDays = ((float) $now->getTimestamp() - (float) $monthStart->getTimestamp()
+            + ((float) $now->format('u') / 1000000)) / 86400;
+        $elapsedDays = max(0.0, min((float) $daysInMonth, $elapsedDays));
+
+        $result = ['checked' => 0, 'created' => 0, 'projected' => []];
+
+        if ($elapsedDays < 1.0) {
+            return $result;
+        }
+
+        $periodKey = $now->format('Y-m') . self::PROJECTION_PERIOD_SUFFIX;
+        $monthToDate = [];
+
+        foreach ($this->thresholds->all() as $threshold) {
+            $scopeType = (string) $threshold['scope_type'];
+            $scopeId = (int) $threshold['scope_id'];
+            if (!in_array($scopeType, self::PROJECTED_SCOPES, true)) {
+                continue;
+            }
+            if (!$this->withinScope($scopeType, $scopeId, $filters)) {
+                continue;
+            }
+
+            $limit = (float) $threshold['monthly_kwh_limit'];
+            if ($limit <= 0) {
+                continue;
+            }
+
+            $result['checked']++;
+
+            // The estimate is the same for every threshold on a scope, so a
+            // campus and its offices are each projected once.
+            $cacheKey = $scopeType . ':' . $scopeId;
+            $monthToDate[$cacheKey] ??= (float) $this->estimates->range(
+                [$scopeType . '_id' => $scopeId],
+                $now->format('Y-m-01'),
+                $now->format('Y-m-d'),
+                $now->format('Y-m-d H:i:s')
+            )['total_kwh'];
+            $used = $monthToDate[$cacheKey];
+            if ($used <= 0.0) {
+                continue;
+            }
+
+            $projectedKwh = $used / $elapsedDays * $daysInMonth;
+            $percentage = ($projectedKwh / $limit) * 100;
+            if ($percentage < (float) $threshold['alert_percentage']) {
+                continue;
+            }
+
+            // Crossing the limit is critical; merely reaching the alert share
+            // is the warning the administrator asked for.
+            $type = $projectedKwh >= $limit ? 'critical' : 'warning';
+            $scopeLabel = ucfirst($scopeType);
+            $title = sprintf(
+                '%s projected to %s',
+                $scopeLabel,
+                $type === 'critical' ? 'exceed its monthly limit' : 'pass its alert threshold'
+            );
+            $message = sprintf(
+                '%s "%s" has used %s kWh of its %s kWh monthly limit with %s of %d day(s) elapsed. '
+                    . 'At that rate it is projected to reach %s kWh (%.1f%%) by the end of %s, '
+                    . 'based on the live estimate of the active appliance inventory.',
+                $scopeLabel,
+                $threshold['scope_name'],
+                number_format($used, 2),
+                number_format($limit, 2),
+                number_format($elapsedDays, 1),
+                $daysInMonth,
+                number_format($projectedKwh, 2),
+                $percentage,
+                $now->format('F Y')
+            );
+
+            $result['projected'][] = [
+                'threshold_id' => (int) $threshold['id'],
+                'scope_type' => $scopeType,
+                'scope_name' => (string) $threshold['scope_name'],
+                'used_kwh' => round($used, 4),
+                'projected_kwh' => round($projectedKwh, 4),
+                'percentage' => round($percentage, 2),
+                'days_elapsed' => round($elapsedDays, 2),
+                'type' => $type,
+            ];
+
+            foreach ($this->recipients($threshold) as $userId) {
+                if ($this->notifications->createOnce(
+                    $userId,
+                    (int) $threshold['id'],
+                    $periodKey,
+                    $title,
+                    $message,
+                    $type
+                )) {
+                    $result['created']++;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether a threshold's organization sits inside the requested scope.
+     * An office-scoped check never covers a whole campus, so a campus threshold
+     * is left out of it.
+     *
+     * @param array<string, mixed> $filters
+     */
+    private function withinScope(string $scopeType, int $scopeId, array $filters): bool
+    {
+        $officeFilter = isset($filters['office_id']) ? (int) $filters['office_id'] : null;
+        $campusFilter = isset($filters['campus_id']) ? (int) $filters['campus_id'] : null;
+
+        if ($officeFilter === null && $campusFilter === null) {
+            return true;
+        }
+
+        [$campusId, $officeId] = $this->scopeContext($scopeType, $scopeId);
+
+        return $officeFilter !== null
+            ? $officeId === $officeFilter
+            : $campusId === $campusFilter;
+    }
+
+    /**
      * Administrator recipients plus users scoped to the threshold's organization.
      *
      * @param array<string, mixed> $threshold
@@ -104,7 +279,7 @@ class NotificationService
      */
     private function recipients(array $threshold): array
     {
-        $pdo = Database::getInstance()->getConnection();
+        $pdo = $this->pdo;
         [$campusId, $officeId] = $this->scopeContext(
             (string) $threshold['scope_type'],
             (int) $threshold['scope_id']
@@ -134,7 +309,7 @@ class NotificationService
     /** @return array{0: ?int, 1: ?int} */
     private function scopeContext(string $scopeType, int $scopeId): array
     {
-        $pdo = Database::getInstance()->getConnection();
+        $pdo = $this->pdo;
 
         if ($scopeType === 'campus') {
             return [$scopeId, null];

@@ -15,6 +15,7 @@ use App\Models\Organization;
 use App\Services\ApplianceEstimateService;
 use App\Services\CalculationService;
 use App\Services\MonthlyBasisService;
+use App\Services\NotificationService;
 
 class DashboardController extends BaseController
 {
@@ -40,6 +41,12 @@ class DashboardController extends BaseController
             . date('M j', (int) strtotime($live['period_start']))
             . ' – ' . date('M j', (int) strtotime($live['period_end']));
         $activeAppliances = $appliances->allActive($scope);
+
+        // Burn-rate alerts: the same month-to-date estimate is projected to
+        // month end and checked against every campus/office threshold in the
+        // viewer's scope. The notifications table's unique key makes a repeat
+        // check on the next page load a no-op, so this can run on every visit.
+        (new NotificationService(null, null, null, $estimateService))->evaluateProjection($scope);
 
         $offices = $organization->offices();
         if ($scope !== []) {
