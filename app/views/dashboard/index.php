@@ -4,12 +4,12 @@ use App\Helpers\View;
 $monthLabel = (string) ($stats['month_label'] ?? date('M Y'));
 
 $cards = [
-    ['label' => 'Total Appliances', 'value' => number_format((int) $stats['total_appliances']), 'icon' => 'bi-plug', 'href' => '/appliances', 'period' => ''],
-    ['label' => 'Estimated Monthly Electricity Consumption', 'value' => number_format((float) $stats['total_consumption'], 2) . ' kWh', 'icon' => 'bi-lightning-charge', 'href' => '/history', 'period' => $monthLabel],
-    ['label' => 'Estimated Monthly Electricity Expenses', 'value' => 'PHP ' . number_format((float) $stats['total_cost'], 2), 'icon' => 'bi-cash-stack', 'href' => '/analytics', 'period' => $monthLabel],
-    ['label' => 'Estimated Monthly Carbon Emissions', 'value' => number_format((float) $stats['total_emissions'], 2) . ' kg', 'icon' => 'bi-cloud', 'href' => '/analytics', 'period' => $monthLabel],
-    ['label' => 'Total Offices', 'value' => number_format((int) $stats['total_offices']), 'icon' => 'bi-door-open', 'href' => '/offices', 'period' => ''],
-    ['label' => 'High-Consumption Appliances', 'value' => number_format((int) $stats['high_consumption']), 'icon' => 'bi-fire', 'href' => '/analytics', 'period' => ''],
+    ['label' => 'Total Appliances', 'value' => number_format((int) $stats['total_appliances']), 'icon' => 'bi-plug', 'href' => '/appliances', 'period' => '', 'live' => ''],
+    ['label' => 'Estimated Monthly Electricity Consumption', 'value' => number_format((float) $stats['total_consumption'], 3) . ' kWh', 'icon' => 'bi-lightning-charge', 'href' => '/history', 'period' => $monthLabel, 'live' => 'kwh'],
+    ['label' => 'Estimated Monthly Electricity Expenses', 'value' => 'PHP ' . number_format((float) $stats['total_cost'], 2), 'icon' => 'bi-cash-stack', 'href' => '/analytics', 'period' => $monthLabel, 'live' => 'cost'],
+    ['label' => 'Estimated Monthly Carbon Emissions', 'value' => number_format((float) $stats['total_emissions'], 3) . ' kg', 'icon' => 'bi-cloud', 'href' => '/analytics', 'period' => $monthLabel, 'live' => 'co2'],
+    ['label' => 'Total Offices', 'value' => number_format((int) $stats['total_offices']), 'icon' => 'bi-door-open', 'href' => '/offices', 'period' => '', 'live' => ''],
+    ['label' => 'High-Consumption Appliances', 'value' => number_format((int) $stats['high_consumption']), 'icon' => 'bi-fire', 'href' => '/analytics', 'period' => '', 'live' => ''],
 ];
 
 $trendLabels = array_map(static fn ($row) => $row['month'], $trend);
@@ -18,8 +18,11 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
-        <h5 class="mb-1">Institutional Overview</h5>
-        <p class="text-muted mb-0">Every active appliance accrues daily usage from the 1st of the month (or the day it was added) through today, so estimates keep updating without recorded usage.</p>
+        <h5 class="mb-1 d-flex align-items-center gap-2">
+            Institutional Overview
+            <span class="badge text-bg-success fw-normal"><i class="bi bi-broadcast me-1"></i>Live · every second</span>
+        </h5>
+        <p class="text-muted mb-0">Month to date: every appliance accrues from the day it was added (or last returned to service) and stops on the day it was retired, archived or decommissioned. Today counts only up to the current second, and the consumption, cost and carbon cards are recomputed every second. Analytics and History use the same basis for the same month.</p>
     </div>
     <?php if ($canRecord): ?><a href="/usage" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Record usage</a><?php endif; ?>
 </div>
@@ -34,7 +37,7 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
                             <h6 class="text-muted mb-2"><?= View::e($card['label']) ?></h6>
                             <i class="bi <?= View::e($card['icon']) ?> text-success fs-5"></i>
                         </div>
-                        <h3 class="mb-0"><?= View::e($card['value']) ?></h3>
+                        <h3 class="mb-0"<?= $card['live'] !== '' ? ' data-live="' . View::e($card['live']) . '"' : '' ?>><?= View::e($card['value']) ?></h3>
                         <?php if (($card['period'] ?? '') !== ''): ?>
                             <div class="text-muted small mt-1"><?= View::e($card['period']) ?></div>
                         <?php endif; ?>
@@ -44,6 +47,9 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
         </div>
     <?php endforeach; ?>
 </div>
+
+<?php require __DIR__ . '/../partials/basis-note.php'; ?>
+<?php require __DIR__ . '/../partials/estimate-skipped.php'; ?>
 
 <div class="row g-4 mt-1">
     <div class="col-lg-8">
@@ -136,6 +142,38 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
         </div>
     </div>
 </div>
+
+<?php if (($live ?? []) !== []): ?>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const live = <?= $json($live) ?>;
+    const fields = {
+        kwh: {base: live.kwh, rate: live.kwh_per_second, decimals: 3, prefix: '', suffix: ' kWh'},
+        cost: {base: live.cost, rate: live.cost_per_second, decimals: 2, prefix: 'PHP ', suffix: ''},
+        co2: {base: live.co2, rate: live.co2_per_second, decimals: 3, prefix: '', suffix: ' kg'},
+    };
+    // Values are recomputed from the server snapshot on every tick (instead of
+    // being accumulated) so they stay exact and never drift during a session.
+    const skew = Date.now() - live.server_time;
+    const format = (value, decimals) => value.toLocaleString('en-US', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+    const tick = () => {
+        const elapsed = Math.max(0, (Date.now() - skew - live.server_time) / 1000);
+        document.querySelectorAll('[data-live]').forEach((node) => {
+            const field = fields[node.dataset.live];
+            if (!field) {
+                return;
+            }
+            node.textContent = field.prefix + format(field.base + field.rate * elapsed, field.decimals) + field.suffix;
+        });
+    };
+    tick();
+    setInterval(tick, 1000);
+});
+</script>
+<?php endif; ?>
 
 <?php if ($trend !== []): ?>
 <script>

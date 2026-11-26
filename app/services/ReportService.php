@@ -120,10 +120,10 @@ class ReportService
         $rows = [];
         foreach ($this->snapshots->all($filters) as $row) {
             $rows[] = [
-                $row['period_start'] . ' to ' . $row['period_end'],
+                $this->periodLabel($row),
                 (string) $row['appliance_name'],
                 (string) $row['office_name'] . (!empty($row['campus_name']) ? ' (' . $row['campus_name'] . ')' : ''),
-                number_format((float) $row['electricity_cost'], 2),
+                number_format((float) ($row['window_cost'] ?? $row['electricity_cost']), 2),
             ];
         }
         $this->heading($pdf, 'Electricity expenses');
@@ -153,12 +153,12 @@ class ReportService
         $rows = [];
         foreach ($this->snapshots->all($filters) as $row) {
             $rows[] = [
-                $row['period_start'] . ' to ' . $row['period_end'],
+                $this->periodLabel($row),
                 (string) $row['appliance_name'],
                 (string) $row['office_name'] . (!empty($row['campus_name']) ? ' (' . $row['campus_name'] . ')' : ''),
-                number_format((float) $row['total_kwh'], 2),
-                number_format((float) $row['electricity_cost'], 2),
-                number_format((float) $row['co2_kg'], 2),
+                number_format((float) ($row['window_kwh'] ?? $row['total_kwh']), 2),
+                number_format((float) ($row['window_cost'] ?? $row['electricity_cost']), 2),
+                number_format((float) ($row['window_co2'] ?? $row['co2_kg']), 2),
                 number_format((float) $row['rate_per_kwh'], 4),
                 number_format((float) $row['emission_factor'], 4),
             ];
@@ -230,6 +230,22 @@ class ReportService
         }
         $this->heading($pdf, 'Appliance category contribution');
         $this->renderTable($pdf, ['Category', 'Consumption (kWh)', 'Emissions (kg CO2e)'], $rows, [90, 50, 50], ['L', 'R', 'R']);
+    }
+
+    /**
+     * Period label for a snapshot row, marking the ones the report window only
+     * partly covers (their figures count just the overlapping days).
+     *
+     * @param array<string, mixed> $row
+     */
+    private function periodLabel(array $row): string
+    {
+        $label = $row['period_start'] . ' to ' . $row['period_end'];
+        if (isset($row['window_share']) && (float) $row['window_share'] < 0.999) {
+            $label .= ' (partial)';
+        }
+
+        return $label;
     }
 
     private function heading(PdfReport $pdf, string $text): void

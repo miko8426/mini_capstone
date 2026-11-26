@@ -117,6 +117,7 @@ CREATE TABLE `appliances` (
     `usage_frequency` ENUM('daily', 'weekly', 'monthly', 'occasional') NOT NULL DEFAULT 'daily',
     `status` ENUM('active', 'under_maintenance', 'decommissioned') DEFAULT 'active',
     `archived_at` TIMESTAMP NULL DEFAULT NULL,
+    `status_changed_on` DATE NULL DEFAULT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT `fk_appliances_category` FOREIGN KEY (`category_id`) REFERENCES `appliance_categories` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
@@ -200,7 +201,8 @@ CREATE TABLE `consumption_snapshots` (
     INDEX `idx_snapshot_period` (`period_start`, `period_end`),
     INDEX `idx_snapshot_appliance` (`appliance_id`),
     INDEX `idx_snapshot_campus` (`campus_id`),
-    INDEX `idx_snapshot_office` (`office_id`)
+    INDEX `idx_snapshot_office` (`office_id`),
+    UNIQUE INDEX `uq_snapshot_appliance_period` (`appliance_id`, `period_start`, `period_end`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 14. CONSUMPTION RECORDS TABLE

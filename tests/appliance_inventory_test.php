@@ -67,6 +67,7 @@ CREATE TABLE appliances (
     usage_frequency TEXT NOT NULL DEFAULT 'daily',
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
+    status_changed_on DATE NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

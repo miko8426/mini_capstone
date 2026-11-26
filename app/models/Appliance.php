@@ -112,6 +112,36 @@ class Appliance
     }
 
     /**
+     * Appliances that existed at some point inside an inclusive date window.
+     *
+     * Unlike allActive(), this deliberately includes appliances that were
+     * decommissioned or archived during the window, so a projection can end
+     * their accrual on the day they stopped counting instead of dropping the
+     * part of the period they were still in service.
+     *
+     * @param array<string, mixed> $filters Scope filters (campus_id, office_id, category_id).
+     * @return array<int, array<string, mixed>>
+     */
+    public function lifecycle(string $from, string $to, array $filters = []): array
+    {
+        [$scope, $params] = $this->scopeConditions($filters);
+
+        $where = array_merge($scope, [
+            '(a.created_at IS NULL OR DATE(a.created_at) <= ?)',
+            '(a.archived_at IS NULL OR DATE(a.archived_at) >= ?)',
+            "(a.status = 'active' OR a.status_changed_on IS NULL OR a.status_changed_on >= ?)",
+        ]);
+        array_push($params, $to, $from, $from);
+
+        $stmt = $this->pdo->prepare(
+            self::BASE_SELECT . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY a.name ASC, a.id ASC'
+        );
+        $stmt->execute($params);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function find(int $id): ?array
@@ -133,8 +163,8 @@ class Appliance
         $stmt = $this->pdo->prepare(
             'INSERT INTO appliances
                 (category_id, office_id, name, brand_model, voltage, wattage, quantity,
-                 daily_operating_hours, usage_frequency, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 daily_operating_hours, usage_frequency, status, status_changed_on)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             (int) $data['category_id'],
@@ -147,6 +177,8 @@ class Appliance
             $data['daily_operating_hours'],
             $data['usage_frequency'],
             $data['status'],
+            // Added already retired? Remember the day it was not counted from.
+            $data['status'] === 'active' ? null : date('Y-m-d'),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -157,12 +189,23 @@ class Appliance
      */
     public function update(int $id, array $data): bool
     {
+        // status_changed_on is the day the appliance left the active inventory,
+        // or the day it returned: the estimate ends (or restarts) accrual there.
+        // It is assigned before `status` because MySQL evaluates SET left to
+        // right, and the CASE has to compare against the previous status.
         $stmt = $this->pdo->prepare(
             'UPDATE appliances
              SET category_id = ?, office_id = ?, name = ?, brand_model = ?, voltage = ?,
-                 wattage = ?, quantity = ?, daily_operating_hours = ?, usage_frequency = ?, status = ?
+                 wattage = ?, quantity = ?, daily_operating_hours = ?, usage_frequency = ?,
+                 status_changed_on = CASE
+                     WHEN ? = \'active\' AND status <> \'active\' THEN ?
+                     WHEN ? <> \'active\' AND status = \'active\' THEN ?
+                     ELSE status_changed_on
+                 END,
+                 status = ?
              WHERE id = ?'
         );
+        $today = date('Y-m-d');
         $stmt->execute([
             (int) $data['category_id'],
             (int) $data['office_id'],
@@ -173,6 +216,10 @@ class Appliance
             (int) $data['quantity'],
             $data['daily_operating_hours'],
             $data['usage_frequency'],
+            $data['status'],
+            $today,
+            $data['status'],
+            $today,
             $data['status'],
             $id,
         ]);
@@ -186,10 +233,20 @@ class Appliance
             return false;
         }
 
+        // status_changed_on is assigned before `status`: MySQL evaluates SET
+        // left to right, so the CASE must still see the previous status.
         $stmt = $this->pdo->prepare(
-            'UPDATE appliances SET status = ? WHERE id = ? AND archived_at IS NULL'
+            'UPDATE appliances
+             SET status_changed_on = CASE
+                     WHEN ? = \'active\' AND status <> \'active\' THEN ?
+                     WHEN ? <> \'active\' AND status = \'active\' THEN ?
+                     ELSE status_changed_on
+                 END,
+                 status = ?
+             WHERE id = ? AND archived_at IS NULL'
         );
-        $stmt->execute([$status, $id]);
+        $today = date('Y-m-d');
+        $stmt->execute([$status, $today, $status, $today, $status, $id]);
 
         return $stmt->rowCount() > 0;
     }
@@ -280,10 +337,15 @@ class Appliance
 
     public function restore(int $id): bool
     {
+        // Restoring puts it back in the active inventory today, so a projection
+        // resumes from today instead of backfilling the archived period.
         $stmt = $this->pdo->prepare(
-            'UPDATE appliances SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL'
+            'UPDATE appliances
+             SET archived_at = NULL,
+                 status_changed_on = CASE WHEN status = \'active\' THEN ? ELSE status_changed_on END
+             WHERE id = ? AND archived_at IS NOT NULL'
         );
-        $stmt->execute([$id]);
+        $stmt->execute([date('Y-m-d'), $id]);
 
         return $stmt->rowCount() > 0;
     }
@@ -340,7 +402,6 @@ class Appliance
     private function buildFilterClause(array $filters): array
     {
         $where = [];
-        $params = [];
 
         $status = (string) ($filters['status'] ?? '');
         if ($status === 'archived') {
@@ -349,19 +410,13 @@ class Appliance
             $where[] = 'a.archived_at IS NULL';
             if (in_array($status, self::STATUSES, true)) {
                 $where[] = 'a.status = ?';
-                $params[] = $status;
             }
         }
 
-        foreach ([
-            'category_id' => 'a.category_id',
-            'campus_id' => 'cp.id',
-            'office_id' => 'o.id',
-        ] as $key => $column) {
-            if (!empty($filters[$key])) {
-                $where[] = $column . ' = ?';
-                $params[] = (int) $filters[$key];
-            }
+        [$scope, $params] = $this->scopeConditions($filters);
+        $where = array_merge($where, $scope);
+        if (in_array($status, self::STATUSES, true)) {
+            $params = array_merge([$status], $params);
         }
 
         $search = trim((string) ($filters['search'] ?? ''));
@@ -372,5 +427,31 @@ class Appliance
         }
 
         return [' WHERE ' . implode(' AND ', $where), $params];
+    }
+
+    /**
+     * Campus/office/category restrictions shared by the list and lifecycle
+     * queries.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{0: array<int, string>, 1: array<int, mixed>}
+     */
+    private function scopeConditions(array $filters): array
+    {
+        $conditions = [];
+        $params = [];
+
+        foreach ([
+            'category_id' => 'a.category_id',
+            'campus_id' => 'cp.id',
+            'office_id' => 'o.id',
+        ] as $key => $column) {
+            if (!empty($filters[$key])) {
+                $conditions[] = $column . ' = ?';
+                $params[] = (int) $filters[$key];
+            }
+        }
+
+        return [$conditions, $params];
     }
 }

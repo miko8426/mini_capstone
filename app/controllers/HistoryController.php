@@ -10,6 +10,7 @@ use App\Middleware\AuthMiddleware;
 use App\Models\ConsumptionSnapshot;
 use App\Models\Organization;
 use App\Services\ApplianceEstimateService;
+use App\Services\MonthlyBasisService;
 use DateTimeImmutable;
 
 class HistoryController extends BaseController
@@ -45,14 +46,14 @@ class HistoryController extends BaseController
                 $filters['date_to'] !== '' ? $filters['date_to'] : null
             );
 
-            if ($estimate['appliances'] === []) {
+            if ($estimate['appliances'] === [] && $estimate['skipped'] === []) {
                 $estimate = null;
             } else {
                 $records = array_map(static fn (array $appliance): array => [
                     'id' => null,
                     'estimated' => true,
                     'period_start' => $appliance['active_from'],
-                    'period_end' => $estimate['period_end'],
+                    'period_end' => $appliance['active_to'] ?? $estimate['period_end'],
                     'appliance_name' => $appliance['name'],
                     'office_name' => $appliance['office_name'],
                     'campus_name' => $appliance['campus_name'],
@@ -74,6 +75,17 @@ class HistoryController extends BaseController
             }
         }
 
+        // A window that runs to today also reports the open month, so show that
+        // month's recorded and estimated figures together with the same wording
+        // as the Dashboard and Analytics. The service returns null without
+        // recorded usage, so the banner hides itself.
+        $monthBasis = null;
+        if ($this->windowReachesToday($filters)) {
+            $monthBasis = (new MonthlyBasisService($this->snapshots))->summary(
+                array_intersect_key($filters, ['campus_id' => true, 'office_id' => true])
+            );
+        }
+
         View::render('history/index', [
             'pageTitle' => 'Consumption History',
             'active' => 'history',
@@ -84,6 +96,8 @@ class HistoryController extends BaseController
             'filters' => $filters,
             'totals' => $totals,
             'estimate' => $estimate,
+            'estimateSkipped' => $estimate['skipped'] ?? [],
+            'monthBasis' => $monthBasis,
             'campuses' => $this->organization->campuses(Auth::scope()),
             'offices' => $this->organization->offices(Auth::scope()),
         ]);

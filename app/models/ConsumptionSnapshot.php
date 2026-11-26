@@ -12,6 +12,16 @@ use PDO;
  */
 class ConsumptionSnapshot
 {
+    /**
+     * Part of a snapshot that falls inside the reporting window, 0..1, over the
+     * `s` alias and the `w` bounds row joined by `windowBounds()`. It is exactly
+     * 1 when the window covers the snapshot whole, so closed periods keep their
+     * recorded totals unchanged; a partly covered snapshot contributes only the
+     * overlapping days, on the same inclusive day basis as the live estimate.
+     */
+    private const WINDOW_SHARE = 'LEAST(1, GREATEST(DATEDIFF(LEAST(s.period_end, w.win_to), GREATEST(s.period_start, w.win_from)) + 1, 0)'
+        . ' / GREATEST(DATEDIFF(s.period_end, s.period_start) + 1, 1))';
+
     private PDO $pdo;
 
     public function __construct(?PDO $pdo = null)
@@ -64,6 +74,8 @@ class ConsumptionSnapshot
         $perPage = max(1, $perPage);
         $page = max(1, $page);
         [$where, $params] = $this->filterClause($filters);
+        [$windowJoin, $windowParams] = $this->windowBounds($filters);
+        $share = self::WINDOW_SHARE;
 
         $count = $this->pdo->prepare("SELECT COUNT(*) FROM consumption_snapshots s {$where}");
         $count->execute($params);
@@ -72,11 +84,18 @@ class ConsumptionSnapshot
         $page = min($page, $pages);
         $offset = ($page - 1) * $perPage;
 
+        // Each row also carries the part of itself that falls inside the window,
+        // so a snapshot reaching past the selected dates is listed with the days
+        // that actually belong to them.
         $stmt = $this->pdo->prepare(
-            "SELECT s.* FROM consumption_snapshots s {$where}
-             ORDER BY s.period_start DESC, s.id DESC LIMIT {$perPage} OFFSET {$offset}"
+            "SELECT t.*,
+                    ROUND(t.total_kwh * t.window_share, 4) AS window_kwh,
+                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost,
+                    ROUND(t.co2_kg * t.window_share, 4) AS window_co2
+             FROM (SELECT s.*, {$share} AS window_share FROM consumption_snapshots s {$windowJoin} {$where}) t
+             ORDER BY t.period_start DESC, t.id DESC LIMIT {$perPage} OFFSET {$offset}"
         );
-        $stmt->execute($params);
+        $stmt->execute(array_merge($windowParams, $params));
 
         return ['items' => $stmt->fetchAll(), 'total' => $total, 'page' => $page, 'pages' => $pages, 'per_page' => $perPage];
     }
@@ -90,12 +109,18 @@ class ConsumptionSnapshot
     public function all(array $filters = [], int $limit = 5000): array
     {
         [$where, $params] = $this->filterClause($filters);
+        [$windowJoin, $windowParams] = $this->windowBounds($filters);
+        $share = self::WINDOW_SHARE;
         $limit = max(1, min($limit, 20000));
         $stmt = $this->pdo->prepare(
-            "SELECT s.* FROM consumption_snapshots s {$where}
-             ORDER BY s.period_start ASC, s.id ASC LIMIT {$limit}"
+            "SELECT t.*,
+                    ROUND(t.total_kwh * t.window_share, 4) AS window_kwh,
+                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost,
+                    ROUND(t.co2_kg * t.window_share, 4) AS window_co2
+             FROM (SELECT s.*, {$share} AS window_share FROM consumption_snapshots s {$windowJoin} {$where}) t
+             ORDER BY t.period_start ASC, t.id ASC LIMIT {$limit}"
         );
-        $stmt->execute($params);
+        $stmt->execute(array_merge($windowParams, $params));
 
         return $stmt->fetchAll();
     }
@@ -109,18 +134,35 @@ class ConsumptionSnapshot
         return $row === false ? null : $row;
     }
 
+    /**
+     * Whether an appliance already holds a snapshot for exactly this period, so
+     * a repeated month close (or a scheduler retry) writes nothing new.
+     */
+    public function existsForPeriod(int $applianceId, string $periodStart, string $periodEnd): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM consumption_snapshots
+             WHERE appliance_id = ? AND period_start = ? AND period_end = ? LIMIT 1'
+        );
+        $stmt->execute([$applianceId, $periodStart, $periodEnd]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     /** @param array<string, mixed> $filters */
     public function totals(array $filters = []): array
     {
         [$where, $params] = $this->filterClause($filters);
+        [$windowJoin, $windowParams] = $this->windowBounds($filters);
+        $share = self::WINDOW_SHARE;
         $stmt = $this->pdo->prepare(
             "SELECT COUNT(*) AS records,
-                    COALESCE(SUM(s.total_kwh), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg), 0) AS total_co2
-             FROM consumption_snapshots s {$where}"
+                    COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
+                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+             FROM consumption_snapshots s {$windowJoin} {$where}"
         );
-        $stmt->execute($params);
+        $stmt->execute(array_merge($windowParams, $params));
         $row = $stmt->fetch() ?: [];
 
         return [
@@ -137,7 +179,7 @@ class ConsumptionSnapshot
      * always defaults to a monthly view instead of an all-time total.
      *
      * @param array<string, mixed> $filters
-     * @return array{month: string, total_kwh: float, total_cost: float, total_co2: float}
+     * @return array{month: string, records: int, total_kwh: float, total_cost: float, total_co2: float}
      */
     public function monthlyTotals(array $filters = [], ?string $monthKey = null): array
     {
@@ -159,6 +201,7 @@ class ConsumptionSnapshot
 
         return [
             'month' => $monthKey,
+            'records' => $totals['records'],
             'total_kwh' => $totals['total_kwh'],
             'total_cost' => $totals['total_cost'],
             'total_co2' => $totals['total_co2'],
@@ -169,15 +212,17 @@ class ConsumptionSnapshot
     public function monthlyTrend(array $filters = []): array
     {
         [$where, $params] = $this->filterClause($filters);
+        [$windowJoin, $windowParams] = $this->windowBounds($filters);
+        $share = self::WINDOW_SHARE;
         $stmt = $this->pdo->prepare(
             "SELECT DATE_FORMAT(s.period_start, '%Y-%m') AS month,
-                    COALESCE(SUM(s.total_kwh), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg), 0) AS total_co2
-             FROM consumption_snapshots s {$where}
+                    COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
+                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+             FROM consumption_snapshots s {$windowJoin} {$where}
              GROUP BY month ORDER BY month ASC"
         );
-        $stmt->execute($params);
+        $stmt->execute(array_merge($windowParams, $params));
 
         return $stmt->fetchAll();
     }
@@ -231,18 +276,20 @@ class ConsumptionSnapshot
         $idExpr = $group['id'];
         $nameExpr = $group['name'];
         [$where, $params] = $this->filterClause($filters);
+        [$windowJoin, $windowParams] = $this->windowBounds($filters);
+        $share = self::WINDOW_SHARE;
         $limitSql = $limit > 0 ? ' LIMIT ' . $limit : '';
         $groupSql = "GROUP BY {$idExpr}, {$nameExpr}{$group['extra_group']}";
 
         $stmt = $this->pdo->prepare(
             "SELECT {$idExpr} AS id, {$nameExpr} AS name{$group['extra']},
-                    COALESCE(SUM(s.total_kwh), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg), 0) AS total_co2
-             FROM consumption_snapshots s {$group['join']} {$where}
+                    COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
+                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+             FROM consumption_snapshots s {$group['join']} {$windowJoin} {$where}
              {$groupSql} ORDER BY total_kwh DESC{$limitSql}"
         );
-        $stmt->execute($params);
+        $stmt->execute(array_merge($windowParams, $params));
         $rows = $stmt->fetchAll();
 
         if ($level === 'campus' || $level === 'office') {
@@ -384,6 +431,11 @@ class ConsumptionSnapshot
     }
 
     /**
+     * Filters match every snapshot that touches the window, not only the ones
+     * that fit inside it. A monthly snapshot therefore still explains a window
+     * that covers half of it; the aggregates prorate it with `windowShare()`
+     * instead of counting the whole month or dropping it silently.
+     *
      * @param array<string, mixed> $filters
      * @return array{0: string, 1: array<int, mixed>}
      */
@@ -393,11 +445,11 @@ class ConsumptionSnapshot
         $params = [];
 
         if (!empty($filters['date_from'])) {
-            $where[] = 's.period_start >= ?';
+            $where[] = 's.period_end >= ?';
             $params[] = $filters['date_from'];
         }
         if (!empty($filters['date_to'])) {
-            $where[] = 's.period_end <= ?';
+            $where[] = 's.period_start <= ?';
             $params[] = $filters['date_to'];
         }
         foreach (['campus_id', 'office_id', 'appliance_id'] as $key) {
@@ -419,5 +471,25 @@ class ConsumptionSnapshot
         }
 
         return [$where === [] ? '' : 'WHERE ' . implode(' AND ', $where), $params];
+    }
+
+    /**
+     * The reporting window as a joined one-row table (`w.win_from`, `w.win_to`),
+     * so the share expression below owns no placeholders however many times a
+     * query repeats it. A missing bound becomes a date that contains every
+     * snapshot, which makes an unfiltered listing count in full.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{0: string, 1: array<int, string>}
+     */
+    private function windowBounds(array $filters): array
+    {
+        $from = trim((string) ($filters['date_from'] ?? ''));
+        $to = trim((string) ($filters['date_to'] ?? ''));
+
+        return [
+            'CROSS JOIN (SELECT ? AS win_from, ? AS win_to) w',
+            [$from !== '' ? $from : '1000-01-01', $to !== '' ? $to : '9999-12-31'],
+        ];
     }
 }

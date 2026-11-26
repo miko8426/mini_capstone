@@ -23,9 +23,12 @@ $chartData = [
 ];
 $isMonthlyDefault = $isMonthlyDefault ?? false;
 $estimateMode = $estimateMode ?? false;
+// Label the cards by what they contain, and say nothing when the window has
+// neither a record nor a projection to report.
+$basisSuffix = (int) $totals['records'] > 0 ? ($estimateMode ? ' · estimated' : ' · recorded') : '';
 $periodLabel = $periodLabel ?? '';
 if ($isMonthlyDefault && $periodLabel !== '') {
-    $periodText = $periodLabel;
+    $periodText = $periodLabel . ' · month to date';
 } elseif ($filters['date_from'] !== '' && $filters['date_to'] !== '') {
     $periodText = $filters['date_from'] . ' to ' . $filters['date_to'];
 } elseif ($filters['date_from'] !== '') {
@@ -35,6 +38,9 @@ if ($isMonthlyDefault && $periodLabel !== '') {
 } else {
     $periodText = 'All recorded history';
 }
+if ($estimateMode) {
+    $periodText .= ' (today up to now)';
+}
 $hasData = $trend !== [];
 $palette = ['#2d5a27', '#50c878', '#86c98a', '#0f766e', '#84cc16', '#22c55e', '#16a34a', '#4ade80', '#065f46', '#a3e635'];
 ?>
@@ -42,7 +48,7 @@ $palette = ['#2d5a27', '#50c878', '#86c98a', '#0f766e', '#84cc16', '#22c55e', '#
     <div>
         <h5 class="mb-1">Consumption Analytics</h5>
         <?php if ($estimateMode): ?>
-            <p class="text-muted mb-0">No usage recorded for this period, so every figure and chart is projected from the active appliance inventory — from the 1st of the month (or the day each appliance was added) through today.</p>
+            <p class="text-muted mb-0">No recorded snapshot falls inside these dates, so every figure and chart is projected from the appliance inventory: whole days count in full, today counts only up to the current second, and an appliance stops accruing on the day it was retired or archived — the same basis as the Dashboard month-to-date cards.</p>
         <?php else: ?>
             <p class="text-muted mb-0">Monthly view of immutable historical snapshots<?= $periodLabel !== '' ? ' — ' . View::e($periodLabel) : '' ?>.</p>
         <?php endif; ?>
@@ -90,11 +96,14 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 
 <div class="row g-3 mb-4">
-    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total consumption</h6><h4 class="mb-0"><?= number_format($totals['total_kwh'], 2) ?> kWh</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
-    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total cost</h6><h4 class="mb-0">PHP <?= number_format($totals['total_cost'], 2) ?></h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
-    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total emissions</h6><h4 class="mb-0"><?= number_format($totals['total_co2'], 2) ?> kg</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total consumption<?= View::e($basisSuffix) ?></h6><h4 class="mb-0"><?= number_format($totals['total_kwh'], 2) ?> kWh</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total cost<?= View::e($basisSuffix) ?></h6><h4 class="mb-0">PHP <?= number_format($totals['total_cost'], 2) ?></h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
+    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total emissions<?= View::e($basisSuffix) ?></h6><h4 class="mb-0"><?= number_format($totals['total_co2'], 2) ?> kg</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
     <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1"><?= $estimateMode ? 'Appliances counted' : 'Historical records' ?></h6><h4 class="mb-0"><?= number_format($totals['records']) ?></h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
 </div>
+
+<?php require __DIR__ . '/../partials/basis-note.php'; ?>
+<?php require __DIR__ . '/../partials/estimate-skipped.php'; ?>
 
 <?php if (!$hasData): ?>
     <div class="card"><div class="card-body text-center text-muted py-5">

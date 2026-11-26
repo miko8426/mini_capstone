@@ -10,6 +10,7 @@ use App\Middleware\AuthMiddleware;
 use App\Models\ConsumptionSnapshot;
 use App\Models\Organization;
 use App\Services\ApplianceEstimateService;
+use App\Services\MonthlyBasisService;
 
 class AnalyticsController extends BaseController
 {
@@ -48,6 +49,7 @@ class AnalyticsController extends BaseController
         // instead of showing a blank page. Only for ranges that reach today, so
         // closed historical periods keep their recorded-only meaning.
         $estimateMode = $totals['records'] === 0 && $filters['date_to'] >= date('Y-m-d');
+        $estimate = null;
         if ($estimateMode) {
             $estimate = (new ApplianceEstimateService())->range(
                 $filters,
@@ -73,12 +75,24 @@ class AnalyticsController extends BaseController
             $topAppliances = array_slice($this->groupEstimates($estimate['appliances'], 'appliance'), 0, 10);
         }
 
+        // Any window that runs to today reports the open month, so show that
+        // month's recorded and estimated figures together whichever basis the
+        // cards use. The service returns null without recorded usage.
+        $monthBasis = null;
+        if ($filters['date_to'] !== '' && $filters['date_to'] >= date('Y-m-d')) {
+            $monthBasis = (new MonthlyBasisService($snapshots))->summary(
+                array_intersect_key($filters, ['campus_id' => true, 'office_id' => true])
+            );
+        }
+
         View::render('analytics/index', [
             'pageTitle' => 'Analytics',
             'active' => 'analytics',
             'filters' => $filters,
             'isMonthlyDefault' => $isMonthlyDefault,
             'estimateMode' => $estimateMode,
+            'estimateSkipped' => $estimate['skipped'] ?? [],
+            'monthBasis' => $monthBasis,
             'periodLabel' => (new \DateTimeImmutable($filters['date_from'] !== '' ? $filters['date_from'] : date('Y-m-01')))->format('F Y'),
             'totals' => $totals,
             'trend' => $trend,

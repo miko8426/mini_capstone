@@ -14,6 +14,7 @@ use App\Models\Notification;
 use App\Models\Organization;
 use App\Services\ApplianceEstimateService;
 use App\Services\CalculationService;
+use App\Services\MonthlyBasisService;
 
 class DashboardController extends BaseController
 {
@@ -30,14 +31,14 @@ class DashboardController extends BaseController
         $organization = new Organization();
         $notifications = new Notification();
 
-        // Consumption, cost and emission cards are a live estimate for the
-        // current month: every active appliance still in the inventory accrues
-        // daily usage from the later of the 1st of the month and the date it was
-        // added, through today. Nothing has to be recorded for it to count.
-        $estimate = (new ApplianceEstimateService($appliances))->estimate($scope);
-        $monthLabel = date('M Y', (int) strtotime($estimate['month'] . '-01'));
-        $periodLabel = date('M j', (int) strtotime($estimate['period_start']))
-            . ' – ' . date('M j', (int) strtotime($estimate['period_end'])) . ' · estimated';
+        // Consumption, cost and emission cards are a real-time month-to-date
+        // estimate: completed days count in full, today accrues second by
+        // second, and the cards keep ticking between page loads.
+        $estimateService = new ApplianceEstimateService($appliances);
+        $live = $estimateService->live($scope);
+        $periodLabel = 'Month to date · '
+            . date('M j', (int) strtotime($live['period_start']))
+            . ' – ' . date('M j', (int) strtotime($live['period_end']));
         $activeAppliances = $appliances->allActive($scope);
 
         $offices = $organization->offices();
@@ -70,13 +71,20 @@ class DashboardController extends BaseController
             'active' => 'dashboard',
             'stats' => [
                 'total_appliances' => count($activeAppliances),
-                'total_consumption' => $estimate['total_kwh'],
-                'total_cost' => $estimate['total_cost'],
-                'total_emissions' => $estimate['total_co2'],
+                'total_consumption' => $live['kwh'],
+                'total_cost' => $live['cost'],
+                'total_emissions' => $live['co2'],
                 'total_offices' => count($offices),
                 'high_consumption' => $highCount,
-                'month_label' => $monthLabel . ' · ' . $periodLabel,
+                'month_label' => $periodLabel,
             ],
+            'live' => $live,
+            // Recorded totals for the same month, so the page can show both
+            // bases side by side instead of implying they are comparable.
+            'monthBasis' => (new MonthlyBasisService($snapshots, $estimateService))->summary($scope, $live),
+            // Appliances whose dates are unknown, so the cards do not silently
+            // leave them out.
+            'estimateSkipped' => $live['skipped'],
             'highConsumers' => array_slice($estimates, 0, 5),
             'notifications' => $notifications->forUser($userId, true, 5),
             'unreadNotifications' => $notifications->unreadCount($userId),
