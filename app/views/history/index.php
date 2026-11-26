@@ -2,6 +2,30 @@
 use App\Helpers\View;
 
 $estimate = $estimate ?? null;
+
+// Name the prices actually used. A single rate over the whole window can be
+// stated plainly, but a window that saw a rate or factor change is priced in
+// segments, so list them instead of pretending one rate covered every day.
+$tariffText = '';
+if ($estimate !== null) {
+    $tariffSegments = $estimate['tariff_segments'] ?? [];
+    $effective = 'an effective average of PHP ' . number_format((float) $estimate['rate_per_kwh'], 4)
+        . '/kWh and ' . number_format((float) $estimate['emission_factor'], 2) . ' kg CO2e/kWh.';
+
+    if (count($tariffSegments) <= 1) {
+        $tariffText = 'Days are priced at the rate of PHP ' . number_format((float) $estimate['rate_per_kwh'], 4)
+            . '/kWh and ' . number_format((float) $estimate['emission_factor'], 2) . ' kg CO2e/kWh.';
+    } else {
+        $pricedSegments = array_map(
+            static fn (array $segment): string => 'PHP ' . number_format((float) $segment['rate_per_kwh'], 4)
+                . '/kWh and ' . number_format((float) $segment['emission_factor'], 2) . ' kg CO2e/kWh ('
+                . View::e((string) $segment['from']) . ' to ' . View::e((string) $segment['to']) . ')',
+            $tariffSegments
+        );
+        $tariffText = 'Days are priced at the values in force on each day — '
+            . implode('; ', $pricedSegments) . ' — so the figure below is ' . $effective;
+    }
+}
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
@@ -29,7 +53,7 @@ $statSuffix = (int) $total > 0 ? ($estimate !== null ? ' · estimated' : ' · re
         <i class="bi bi-info-circle mt-1"></i>
         <div>
             <strong>No usage has been recorded for this period, so these are live estimates.</strong>
-            <div class="small">Appliances accrue from the later of <?= View::e($estimate['period_start']) ?> and the day they were added (or last returned to service), through the earlier of <?= View::e($estimate['period_end']) ?> and the day they were retired or archived — with today counted only up to the current second, the same basis as the Dashboard month-to-date cards — using the rate of PHP <?= number_format((float) $estimate['rate_per_kwh'], 4) ?>/kWh and <?= number_format((float) $estimate['emission_factor'], 2) ?> kg CO2e/kWh. Recorded snapshots always take precedence.</div>
+            <div class="small">Appliances accrue from the later of <?= View::e($estimate['period_start']) ?> and the day they were added (or last returned to service), through the earlier of <?= View::e($estimate['period_end']) ?> and the day they were retired or archived — with today counted only up to the current second, the same basis as the Dashboard month-to-date cards. <?= $tariffText ?> Recorded snapshots always take precedence.</div>
         </div>
     </div>
 <?php endif; ?>

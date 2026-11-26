@@ -59,7 +59,7 @@ class HistoryController extends BaseController
                     'campus_name' => $appliance['campus_name'],
                     'category_name' => $appliance['category_name'],
                     'total_kwh' => $appliance['total_kwh'],
-                    'rate_per_kwh' => $estimate['rate_per_kwh'],
+                    'rate_per_kwh' => $appliance['rate_per_kwh'] ?? $estimate['rate_per_kwh'],
                     'electricity_cost' => $appliance['total_cost'],
                     'co2_kg' => $appliance['total_co2'],
                 ], $estimate['appliances']);

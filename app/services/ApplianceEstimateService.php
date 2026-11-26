@@ -24,6 +24,12 @@ use DateTimeImmutable;
  *
  * Daily consumption formula (same as CalculationService):
  *   (quantity x wattage x daily operating hours) / 1000
+ *
+ * Cost and emissions are priced day by day. The window is split at every rate
+ * and emission-factor effective date, so a change effective on the 15th prices
+ * the 15th onward and never reprices the days before it. The reported
+ * `rate_per_kwh` and `emission_factor` are the effective averages actually paid
+ * across the window, while `tariff_segments` carries the split behind them.
  */
 class ApplianceEstimateService
 {
@@ -72,8 +78,12 @@ class ApplianceEstimateService
             }
         }
 
-        $ratePerKwh = (float) $month['rate_per_kwh'];
-        $emissionFactor = (float) $month['emission_factor'];
+        // Seconds from now on accrue at today's values, i.e. the final tariff
+        // segment, not at the window's blended average.
+        $segments = $month['tariff_segments'] ?? [];
+        $current = $segments === [] ? [] : $segments[count($segments) - 1];
+        $ratePerKwh = (float) ($current['rate_per_kwh'] ?? $month['rate_per_kwh']);
+        $emissionFactor = (float) ($current['emission_factor'] ?? $month['emission_factor']);
         $kwhPerSecond = $dailyKwh / 86400;
 
         return [
@@ -101,6 +111,8 @@ class ApplianceEstimateService
      * @return array{period_start: string, period_end: string,
      *               total_kwh: float, total_cost: float, total_co2: float,
      *               rate_per_kwh: float, emission_factor: float,
+     *               tariff_segments: array<int, array{from: string, to: string,
+     *                                                 rate_per_kwh: float, emission_factor: float}>,
      *               appliances: array<int, array<string, mixed>>,
      *               skipped: array<int, array{id: int, name: string, reason: string}>}
      */
@@ -128,10 +140,14 @@ class ApplianceEstimateService
             $lastDayFraction = max(0.0, min(1.0, $elapsed / 86400));
         }
 
-        $rate = $this->rates->applicableOn($windowEnd->format('Y-m-d'));
-        $factor = $this->factors->applicableOn($windowEnd->format('Y-m-d'));
-        $ratePerKwh = (float) ($rate['rate_per_kwh'] ?? 0.0);
-        $emissionFactor = (float) ($factor['kg_co2_per_kwh'] ?? 0.0);
+        // Values in force on the final day, used as the fallback for a window
+        // with nothing to price. The figures themselves are priced per day:
+        // a rate effective mid-window never applies to the days before it.
+        $closingRate = $this->rates->applicableOn($windowEnd->format('Y-m-d'));
+        $closingFactor = $this->factors->applicableOn($windowEnd->format('Y-m-d'));
+        $ratePerKwh = (float) ($closingRate['rate_per_kwh'] ?? 0.0);
+        $emissionFactor = (float) ($closingFactor['kg_co2_per_kwh'] ?? 0.0);
+        $segments = $this->tariffSegments($windowStart->format('Y-m-d'), $windowEnd->format('Y-m-d'));
 
         $result = [
             'period_start' => $windowStart->format('Y-m-d'),
@@ -141,6 +157,7 @@ class ApplianceEstimateService
             'total_co2' => 0.0,
             'rate_per_kwh' => $ratePerKwh,
             'emission_factor' => $emissionFactor,
+            'tariff_segments' => $segments,
             'appliances' => [],
             'skipped' => [],
         ];
@@ -164,19 +181,20 @@ class ApplianceEstimateService
                 continue;
             }
 
-            $startsOn = new DateTimeImmutable($accrual['from']);
-            $endsOn = new DateTimeImmutable($accrual['to']);
-            $days = $this->accruedDays(
-                $startsOn,
-                $endsOn,
-                $accrual['to'] === $todayKey ? $lastDayFraction : 1.0
-            );
             $dailyKwh = CalculationService::dailyKwh(
                 (int) $appliance['quantity'],
                 (float) $appliance['wattage'],
                 (float) $appliance['daily_operating_hours']
             );
-            $kwh = $dailyKwh * $days;
+            $priced = $this->priceAcross(
+                $dailyKwh,
+                $accrual['from'],
+                $accrual['to'],
+                $segments,
+                $todayKey,
+                $lastDayFraction
+            );
+            $kwh = $priced['kwh'];
 
             $result['appliances'][] = [
                 'id' => (int) $appliance['id'],
@@ -191,14 +209,26 @@ class ApplianceEstimateService
                 'active_from' => $accrual['from'],
                 'active_to' => $accrual['to'],
                 'total_kwh' => round($kwh, 4),
-                'total_cost' => round($kwh * $ratePerKwh, 2),
-                'total_co2' => round($kwh * $emissionFactor, 4),
+                'total_cost' => round($priced['cost'], 2),
+                'total_co2' => round($priced['co2'], 4),
+                // What this appliance averaged over its own accrual days, which
+                // differs from the closing rate when a change fell inside them.
+                'rate_per_kwh' => $kwh > 0 ? round($priced['cost'] / $kwh, 4) : $ratePerKwh,
             ];
 
             $result['total_kwh'] += $kwh;
-            $result['total_cost'] += $kwh * $ratePerKwh;
-            $result['total_co2'] += $kwh * $emissionFactor;
+            $result['total_cost'] += $priced['cost'];
+            $result['total_co2'] += $priced['co2'];
         }
+
+        // The headline rate and factor are the effective averages paid across
+        // the window; `tariff_segments` holds the per-day values behind them.
+        $result['rate_per_kwh'] = $result['total_kwh'] > 0
+            ? round($result['total_cost'] / $result['total_kwh'], 4)
+            : round($ratePerKwh, 4);
+        $result['emission_factor'] = $result['total_kwh'] > 0
+            ? round($result['total_co2'] / $result['total_kwh'], 6)
+            : round($emissionFactor, 6);
 
         $result['total_kwh'] = round($result['total_kwh'], 4);
         $result['total_cost'] = round($result['total_cost'], 2);
@@ -260,6 +290,127 @@ class ApplianceEstimateService
         }
 
         return ['from' => $start, 'to' => $end, 'reason' => null];
+    }
+
+    /**
+     * Split a window at every rate and emission-factor change.
+     *
+     * A change takes effect on its effective date, so the day before it still
+     * belongs to the previous segment. Each segment is priced by the values in
+     * force on its own first day; later effective dates are never consulted for
+     * earlier days, which is what keeps a mid-window change from repricing the
+     * part of the window that came before it.
+     *
+     * @return array<int, array{from: string, to: string, rate_per_kwh: float, emission_factor: float}>
+     */
+    private function tariffSegments(string $windowStart, string $windowEnd): array
+    {
+        $boundaries = array_merge(
+            $this->rates->effectiveDatesBetween($windowStart, $windowEnd),
+            $this->factors->effectiveDatesBetween($windowStart, $windowEnd)
+        );
+        $boundaries = array_values(array_unique($boundaries));
+        sort($boundaries);
+
+        $segments = [];
+        $cursor = new DateTimeImmutable($windowStart);
+        $end = new DateTimeImmutable($windowEnd);
+
+        foreach ($boundaries as $boundary) {
+            $startsOn = new DateTimeImmutable($boundary);
+            if ($startsOn <= $cursor || $startsOn > $end) {
+                continue;
+            }
+
+            $segments[] = $this->tariff($cursor, $startsOn->modify('-1 day'));
+            $cursor = $startsOn;
+        }
+
+        if ($cursor <= $end) {
+            $segments[] = $this->tariff($cursor, $end);
+        }
+
+        // A boundary where the applicable values did not actually change (an
+        // effective date that predates every other rate, for instance) is not a
+        // price change: fold it into its neighbour so the page never lists two
+        // segments quoting the same rate and factor.
+        $merged = [];
+        foreach ($segments as $segment) {
+            $last = $merged === [] ? null : $merged[count($merged) - 1];
+            if (
+                $last !== null
+                && $last['rate_per_kwh'] == $segment['rate_per_kwh']
+                && $last['emission_factor'] == $segment['emission_factor']
+            ) {
+                $merged[count($merged) - 1]['to'] = $segment['to'];
+                continue;
+            }
+
+            $merged[] = $segment;
+        }
+
+        return $merged;
+    }
+
+    /**
+     * The rate and factor in force on a segment's first day.
+     *
+     * @return array{from: string, to: string, rate_per_kwh: float, emission_factor: float}
+     */
+    private function tariff(DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $key = $from->format('Y-m-d');
+        $rate = $this->rates->applicableOn($key);
+        $factor = $this->factors->applicableOn($key);
+
+        return [
+            'from' => $key,
+            'to' => $to->format('Y-m-d'),
+            'rate_per_kwh' => (float) ($rate['rate_per_kwh'] ?? 0.0),
+            'emission_factor' => (float) ($factor['kg_co2_per_kwh'] ?? 0.0),
+        ];
+    }
+
+    /**
+     * Cost and emissions for a daily consumption figure spread over an
+     * appliance's accrual window, each day priced with its segment's rate and
+     * factor. kWh itself is rate-independent, so the total is unchanged by the
+     * split; only the money and carbon move.
+     *
+     * @param array<int, array{from: string, to: string, rate_per_kwh: float, emission_factor: float}> $segments
+     * @return array{kwh: float, cost: float, co2: float}
+     */
+    private function priceAcross(
+        float $dailyKwh,
+        string $from,
+        string $to,
+        array $segments,
+        string $todayKey,
+        float $lastDayFraction
+    ): array {
+        $kwh = 0.0;
+        $cost = 0.0;
+        $co2 = 0.0;
+
+        foreach ($segments as $segment) {
+            $startsOn = $from > $segment['from'] ? $from : $segment['from'];
+            $endsOn = $to < $segment['to'] ? $to : $segment['to'];
+            if ($startsOn > $endsOn) {
+                continue;
+            }
+
+            $days = $this->accruedDays(
+                new DateTimeImmutable($startsOn),
+                new DateTimeImmutable($endsOn),
+                $endsOn === $todayKey ? $lastDayFraction : 1.0
+            );
+            $segmentKwh = $dailyKwh * $days;
+            $kwh += $segmentKwh;
+            $cost += $segmentKwh * $segment['rate_per_kwh'];
+            $co2 += $segmentKwh * $segment['emission_factor'];
+        }
+
+        return ['kwh' => $kwh, 'cost' => $cost, 'co2' => $co2];
     }
 
     /**

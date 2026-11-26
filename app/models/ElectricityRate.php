@@ -71,6 +71,29 @@ class ElectricityRate
         return $row === false ? null : $row;
     }
 
+    /**
+     * Active effective dates strictly after `$after` and at or before
+     * `$through`, i.e. the points inside a window where the applicable rate
+     * changes. Together with `applicableOn()` they delimit every segment over
+     * which a single rate stays in force.
+     *
+     * @return array<int, string>
+     */
+    public function effectiveDatesBetween(string $after, string $through): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT effective_date FROM electricity_rates
+             WHERE is_active = 1 AND effective_date > ? AND effective_date <= ?
+             ORDER BY effective_date ASC'
+        );
+        $stmt->execute([$after, $through]);
+
+        return array_map(
+            static fn (mixed $date): string => substr((string) $date, 0, 10),
+            $stmt->fetchAll(PDO::FETCH_COLUMN)
+        );
+    }
+
     public function effectiveDateExists(string $date, ?int $exceptId = null): bool
     {
         $sql = 'SELECT COUNT(*) FROM electricity_rates WHERE effective_date = ?';
