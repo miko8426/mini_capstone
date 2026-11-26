@@ -109,7 +109,7 @@ class ReportService
         $this->heading($pdf, 'Appliance inventory (' . count($rows) . ' appliance records)');
         $this->renderTable(
             $pdf,
-            ['Appliance', 'Category', 'Office', 'Qty', 'Watts', 'Hours/day', 'Status'],
+            ['Appliance', 'Category', 'Office', 'Qty', 'Watts', 'Hrs/day', 'Status'],
             $rows,
             [48, 38, 42, 12, 18, 14, 18],
             ['L', 'L', 'L', 'R', 'R', 'R', 'L']
@@ -170,7 +170,8 @@ class ReportService
             $pdf,
             ['Period', 'Appliance', 'Office', 'kWh', 'Cost', 'CO2e', 'Rate', 'Factor'],
             $rows,
-            [35, 42, 35, 18, 22, 18, 14, 16],
+            // Must total the 190 mm content width (210 mm page - 2 x 10 mm margin).
+            [28, 34, 40, 16, 20, 16, 14, 22],
             ['L', 'L', 'L', 'R', 'R', 'R', 'R', 'R']
         );
         $this->totalsLine($pdf);

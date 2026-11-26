@@ -39,17 +39,18 @@ class PdfReport extends Fpdf
         $this->Ln(2);
         $this->SetDrawColor(45, 90, 39);
         $this->SetLineWidth(0.5);
-        $this->Line($this->GetX(), $this->GetY(), $this->GetPageWidth() - $this->GetX(), $this->GetY());
+        $this->Line($this->lMargin, $this->GetY(), $this->GetPageWidth() - $this->rMargin, $this->GetY());
         $this->Ln(3);
     }
 
     public function Footer(): void
     {
-        $this->SetY(-15);
+        $this->SetY(-14);
         $this->SetFont('Helvetica', 'I', 8);
         $this->SetTextColor(120, 120, 120);
-        $this->Cell(0, 5, 'Eco Metrics - Generated from immutable historical snapshots', 0, 0, 'L');
-        $this->Cell(0, 5, 'Page ' . $this->PageNo() . '/{nb}', 0, 0, 'R');
+        $this->Cell(130, 5, 'Eco Metrics - Generated from immutable historical snapshots', 0, 0, 'L');
+        $this->Cell(60, 5, 'Page ' . $this->PageNo() . '/{nb}', 0, 0, 'R');
+        $this->SetTextColor(0, 0, 0);
     }
 
     /**
@@ -62,51 +63,146 @@ class PdfReport extends Fpdf
      */
     public function table(array $headers, array $rows, array $widths, array $aligns): void
     {
-        $this->SetFont('Helvetica', 'B', 8);
-        $this->SetFillColor(45, 90, 39);
-        $this->SetTextColor(255, 255, 255);
-        foreach ($headers as $index => $header) {
-            $this->Cell($widths[$index], 7, $this->latin($header), 1, 0, $aligns[$index] ?? 'L', true);
-        }
-        $this->Ln();
+        $lineHeight = 4.6;
+        $padding = 1.6;
 
-        $this->SetTextColor(0, 0, 0);
+        $this->drawTableHeader($headers, $widths, $aligns);
         $this->SetFont('Helvetica', '', 8);
-        $fill = false;
-        foreach ($rows as $row) {
-            $rowHeight = 6;
-            // Estimate wrapped height for the first textual columns.
-            foreach ($row as $index => $value) {
-                $lineCount = $this->getStringWidth($this->latin((string) $value)) / max(1, $widths[$index] - 3);
-                $rowHeight = max($rowHeight, 5.5 * ceil($lineCount) + 1);
-            }
+        $this->SetTextColor(25, 25, 25);
+        $shade = false;
 
+        foreach ($rows as $row) {
+            // Wrap every cell first, then size the row from its tallest cell so
+            // the borders close around the text instead of cutting through it.
+            $cells = [];
+            $lineCount = 1;
+            foreach ($widths as $index => $width) {
+                $cells[$index] = $this->splitLines($this->latin((string) ($row[$index] ?? '')), $width - 3.0);
+                $lineCount = max($lineCount, count($cells[$index]));
+            }
+            $rowHeight = $lineCount * $lineHeight + 2 * $padding;
+
+            // A row is never split across pages; the header is repeated instead.
             if ($this->GetY() + $rowHeight > $this->PageBreakTrigger) {
                 $this->AddPage();
-                $this->SetFont('Helvetica', 'B', 8);
-                $this->SetFillColor(45, 90, 39);
-                $this->SetTextColor(255, 255, 255);
-                foreach ($headers as $index => $header) {
-                    $this->Cell($widths[$index], 7, $this->latin($header), 1, 0, $aligns[$index] ?? 'L', true);
-                }
-                $this->Ln();
-                $this->SetTextColor(0, 0, 0);
+                $this->drawTableHeader($headers, $widths, $aligns);
                 $this->SetFont('Helvetica', '', 8);
+                $this->SetTextColor(25, 25, 25);
             }
 
-            $yStart = $this->GetY();
-            $xStart = $this->GetX();
-            $maxY = $yStart;
+            $x = $this->GetX();
+            $y = $this->GetY();
 
-            foreach ($row as $index => $value) {
-                $this->MultiCell($widths[$index], 5, $this->latin((string) $value), 1, $aligns[$index] ?? 'L', $fill);
-                $maxY = max($maxY, $this->GetY());
-                $this->SetXY($xStart + array_sum(array_slice($widths, 0, $index + 1)), $yStart);
+            if ($shade) {
+                $this->SetFillColor(244, 249, 243);
+                $this->Rect($x, $y, array_sum($widths), $rowHeight, 'F');
+            }
+            $shade = !$shade;
+
+            $this->SetDrawColor(205, 212, 204);
+            $this->SetLineWidth(0.2);
+            foreach ($widths as $index => $width) {
+                $this->Rect($x, $y, $width, $rowHeight);
+                $offset = $y + $padding;
+                foreach ($cells[$index] as $line) {
+                    $this->SetXY($x + 1.5, $offset);
+                    $this->Cell($width - 3.0, $lineHeight, $line, 0, 0, $aligns[$index] ?? 'L');
+                    $offset += $lineHeight;
+                }
+                $x += $width;
             }
 
-            $this->SetXY($xStart, $maxY);
-            $fill = !$fill;
+            $this->SetXY($this->lMargin, $y + $rowHeight);
         }
+
+        $this->SetDrawColor(0, 0, 0);
+        $this->SetTextColor(0, 0, 0);
+        $this->Ln(4);
+    }
+
+    /**
+     * Green header band, repeated at the top of every page a table runs onto.
+     *
+     * @param array<int, string> $headers
+     * @param array<int, float> $widths
+     * @param array<int, string> $aligns
+     */
+    private function drawTableHeader(array $headers, array $widths, array $aligns): void
+    {
+        $this->SetFont('Helvetica', 'B', 8);
+        $lineHeight = 4.4;
+
+        $cells = [];
+        $lineCount = 1;
+        foreach ($widths as $index => $width) {
+            $cells[$index] = $this->splitLines($this->latin((string) ($headers[$index] ?? '')), $width - 3.0);
+            $lineCount = max($lineCount, count($cells[$index]));
+        }
+        $height = $lineCount * $lineHeight + 3.2;
+
+        $x = $this->GetX();
+        $y = $this->GetY();
+        $this->SetFillColor(45, 90, 39);
+        $this->SetTextColor(255, 255, 255);
+
+        foreach ($widths as $index => $width) {
+            $this->Rect($x, $y, $width, $height, 'F');
+            $offset = $y + ($height - count($cells[$index]) * $lineHeight) / 2;
+            foreach ($cells[$index] as $line) {
+                $this->SetXY($x + 1.5, $offset);
+                $this->Cell($width - 3.0, $lineHeight, $line, 0, 0, $aligns[$index] ?? 'L');
+                $offset += $lineHeight;
+            }
+            $x += $width;
+        }
+
+        $this->SetXY($this->lMargin, $y + $height);
+        $this->SetTextColor(25, 25, 25);
+        $this->SetDrawColor(205, 212, 204);
+        $this->SetLineWidth(0.2);
+    }
+
+    /**
+     * Wrap text to a column width, breaking a single over-long word if needed.
+     *
+     * @return array<int, string>
+     */
+    private function splitLines(string $text, float $maxWidth): array
+    {
+        $text = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
+        if ($text === '' || $maxWidth <= 0.0) {
+            return [''];
+        }
+
+        $lines = [];
+        $current = '';
+        foreach (explode(' ', $text) as $word) {
+            $candidate = $current === '' ? $word : $current . ' ' . $word;
+            if ($current !== '' && $this->GetStringWidth($candidate) > $maxWidth) {
+                $lines[] = $current;
+                $current = $word;
+            } else {
+                $current = $candidate;
+            }
+        }
+        if ($current !== '') {
+            $lines[] = $current;
+        }
+
+        $wrapped = [];
+        foreach ($lines as $line) {
+            while (strlen($line) > 1 && $this->GetStringWidth($line) > $maxWidth) {
+                $cut = strlen($line);
+                while ($cut > 1 && $this->GetStringWidth(substr($line, 0, $cut)) > $maxWidth) {
+                    $cut--;
+                }
+                $wrapped[] = substr($line, 0, $cut);
+                $line = trim(substr($line, $cut));
+            }
+            $wrapped[] = $line;
+        }
+
+        return $wrapped;
     }
 
     /**
