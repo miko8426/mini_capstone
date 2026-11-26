@@ -41,6 +41,8 @@ return [
 
         /* Reports, users, audit */
         '/reports' => 'ReportController@index',
+        '/reports/period' => 'ReportController@period',
+        '/reports/period.csv' => 'ReportController@periodCsv',
         '/reports/generate' => 'ReportController@generate',
         '/users' => 'UserController@index',
         '/audit-logs' => 'AuditLogController@index',

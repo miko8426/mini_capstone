@@ -1,8 +1,9 @@
 <?php
 use App\Helpers\View;
 
-$query = $_GET;
+$query = array_filter($_GET, static fn ($value) => $value !== '' && $value !== null);
 unset($query['type']);
+$periodQuery = http_build_query(array_intersect_key($query, array_flip(['date_from', 'date_to', 'campus_id', 'office_id'])));
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
@@ -54,6 +55,19 @@ document.addEventListener('DOMContentLoaded', () => {
     filterOffices();
 });
 </script>
+
+<div class="card card-body mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h6 class="mb-1">Printable period report</h6>
+            <p class="text-muted small mb-0">The filtered period on one A4 page — totals with their basis, per-campus and per-office breakdown, snapshot count — and the same rows as a CSV download.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-success" href="/reports/period?<?= View::e($periodQuery) ?>"><i class="bi bi-file-earmark-text me-1"></i>Open report</a>
+            <a class="btn btn-outline-secondary" href="/reports/period.csv?<?= View::e($periodQuery) ?>"><i class="bi bi-filetype-csv me-1"></i>Export CSV</a>
+        </div>
+    </div>
+</div>
 
 <div class="row g-3">
     <?php foreach ($reports as $key => $label): ?>

@@ -43,8 +43,16 @@ if ($estimateMode) {
 }
 $hasData = $trend !== [];
 $palette = ['#2d5a27', '#50c878', '#86c98a', '#0f766e', '#84cc16', '#22c55e', '#16a34a', '#4ade80', '#065f46', '#a3e635'];
+// Carry the applied filters into the printable report, so what is printed is
+// the period on screen rather than a default month.
+$reportQuery = http_build_query(array_filter([
+    'date_from' => (string) $filters['date_from'],
+    'date_to' => (string) $filters['date_to'],
+    'campus_id' => (int) $filters['campus_id'] > 0 ? (int) $filters['campus_id'] : '',
+    'office_id' => (int) $filters['office_id'] > 0 ? (int) $filters['office_id'] : '',
+], static fn ($value): bool => $value !== ''));
 ?>
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
         <h5 class="mb-1">Consumption Analytics</h5>
         <?php if ($estimateMode): ?>
@@ -53,6 +61,9 @@ $palette = ['#2d5a27', '#50c878', '#86c98a', '#0f766e', '#84cc16', '#22c55e', '#
             <p class="text-muted mb-0">Monthly view of immutable historical snapshots<?= $periodLabel !== '' ? ' — ' . View::e($periodLabel) : '' ?>.</p>
         <?php endif; ?>
     </div>
+    <a class="btn btn-outline-success d-print-none" href="/reports/period?<?= View::e($reportQuery) ?>">
+        <i class="bi bi-file-earmark-text me-1"></i>Period report
+    </a>
 </div>
 
 <form class="card card-body mb-4" method="get" action="/analytics">
