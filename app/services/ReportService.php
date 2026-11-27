@@ -129,7 +129,7 @@ class ReportService
             ];
         }
         $this->heading($pdf, 'Electricity expenses');
-        $this->renderTable($pdf, ['Period', 'Appliance', 'Office', 'Cost (PHP)'], $rows, [48, 65, 45, 32], ['L', 'L', 'L', 'R']);
+        $this->renderTable($pdf, ['Period', 'Appliance', 'Office', 'Cost (PHP)'], $rows, [44, 55, 59, 32], ['L', 'L', 'L', 'R']);
         $this->totalsLine($pdf);
     }
 
@@ -170,8 +170,9 @@ class ReportService
             $pdf,
             ['Period', 'Appliance', 'Office', 'kWh', 'Cost', 'CO2e', 'Rate', 'Factor'],
             $rows,
-            // Must total the 190 mm content width (210 mm page - 2 x 10 mm margin).
-            [28, 34, 40, 16, 20, 16, 14, 22],
+            // Must total the 190 mm content width (210 mm page - 2 x 10 mm margin),
+            // and Office has to hold "Dean Office (CHMSU_TALISAY(MAIN-CAMPUS))".
+            [26, 34, 51, 16, 20, 16, 14, 13],
             ['L', 'L', 'L', 'R', 'R', 'R', 'R', 'R']
         );
         $this->totalsLine($pdf);
@@ -254,7 +255,7 @@ class ReportService
     private function heading(PdfReport $pdf, string $text): void
     {
         $pdf->SetFont('Helvetica', 'B', 10);
-        $pdf->Cell(0, 7, iconv('UTF-8', 'windows-1252//TRANSLIT', $text) ?: $text, 0, 1);
+        $pdf->Cell(0, 7, $pdf->latin($text), 0, 1);
     }
 
     /**

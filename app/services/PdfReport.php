@@ -12,11 +12,29 @@ use Fpdf\Fpdf;
  */
 class PdfReport extends Fpdf
 {
+    /** Row geometry, in millimetres. */
+    private const LINE_HEIGHT = 4.6;
+    private const HEADER_LINE_HEIGHT = 4.4;
+    private const PADDING_X = 1.5;
+    private const PADDING_Y = 1.6;
+
+    private const TEXT_COLOR = [25, 25, 25];
+    private const HEADER_TEXT_COLOR = [255, 255, 255];
+    private const HEADER_FILL = [45, 90, 39];
+    private const ROW_FILL = [244, 249, 243];
+    private const BORDER_COLOR = [205, 212, 204];
+
     public string $reportTitle = '';
     public string $institution = 'Eco Metrics University';
     public string $generatedAt = '';
     public string $filterSummary = '';
     public string $generatedBy = '';
+
+    /** @var array<int, float> */
+    private array $columnWidths = [];
+
+    /** @var array<int, string> */
+    private array $columnAligns = [];
 
     public function Header(): void
     {
@@ -37,9 +55,11 @@ class PdfReport extends Fpdf
         }
         $this->SetTextColor(0, 0, 0);
         $this->Ln(2);
-        $this->SetDrawColor(45, 90, 39);
+        $this->SetDrawColor(...self::HEADER_FILL);
         $this->SetLineWidth(0.5);
         $this->Line($this->lMargin, $this->GetY(), $this->GetPageWidth() - $this->rMargin, $this->GetY());
+        $this->SetLineWidth(0.2);
+        $this->SetDrawColor(0, 0, 0);
         $this->Ln(3);
     }
 
@@ -56,6 +76,10 @@ class PdfReport extends Fpdf
     /**
      * Draw a table using the current report data.
      *
+     * Cells are wrapped before anything is drawn, each row takes the height of
+     * its tallest cell, and rows move whole to the next page with the column
+     * header repeated above them.
+     *
      * @param array<int, string> $headers
      * @param array<int, array<int, string>> $rows
      * @param array<int, float> $widths
@@ -63,111 +87,116 @@ class PdfReport extends Fpdf
      */
     public function table(array $headers, array $rows, array $widths, array $aligns): void
     {
-        $lineHeight = 4.6;
-        $padding = 1.6;
+        $this->columnWidths = array_values($widths);
+        $this->columnAligns = array_values($aligns);
 
-        $this->drawTableHeader($headers, $widths, $aligns);
-        $this->SetFont('Helvetica', '', 8);
-        $this->SetTextColor(25, 25, 25);
-        $shade = false;
+        $header = $this->wrappedCells($headers, 'B');
+        $headerHeight = $this->rowHeight($header, self::HEADER_LINE_HEIGHT);
 
-        foreach ($rows as $row) {
-            // Wrap every cell first, then size the row from its tallest cell so
-            // the borders close around the text instead of cutting through it.
-            $cells = [];
-            $lineCount = 1;
-            foreach ($widths as $index => $width) {
-                $cells[$index] = $this->splitLines($this->latin((string) ($row[$index] ?? '')), $width - 3.0);
-                $lineCount = max($lineCount, count($cells[$index]));
-            }
-            $rowHeight = $lineCount * $lineHeight + 2 * $padding;
+        if ($this->GetY() + $headerHeight > $this->PageBreakTrigger) {
+            $this->AddPage();
+        }
+        $this->drawHeaderRow($header, $headerHeight);
 
-            // A row is never split across pages; the header is repeated instead.
-            if ($this->GetY() + $rowHeight > $this->PageBreakTrigger) {
+        foreach ($rows as $offset => $row) {
+            $cells = $this->wrappedCells($row, '');
+            $height = $this->rowHeight($cells, self::LINE_HEIGHT);
+
+            // A row is never split across pages. PageBreakTrigger is the y the
+            // document's automatic page break would fire at (page height minus
+            // the bottom margin); FPDF exposes no getter for it.
+            if ($this->GetY() + $height > $this->PageBreakTrigger) {
                 $this->AddPage();
-                $this->drawTableHeader($headers, $widths, $aligns);
-                $this->SetFont('Helvetica', '', 8);
-                $this->SetTextColor(25, 25, 25);
+                $this->drawHeaderRow($header, $headerHeight);
             }
 
-            $x = $this->GetX();
-            $y = $this->GetY();
-
-            if ($shade) {
-                $this->SetFillColor(244, 249, 243);
-                $this->Rect($x, $y, array_sum($widths), $rowHeight, 'F');
-            }
-            $shade = !$shade;
-
-            $this->SetDrawColor(205, 212, 204);
-            $this->SetLineWidth(0.2);
-            foreach ($widths as $index => $width) {
-                $this->Rect($x, $y, $width, $rowHeight);
-                $offset = $y + $padding;
-                foreach ($cells[$index] as $line) {
-                    $this->SetXY($x + 1.5, $offset);
-                    $this->Cell($width - 3.0, $lineHeight, $line, 0, 0, $aligns[$index] ?? 'L');
-                    $offset += $lineHeight;
-                }
-                $x += $width;
-            }
-
-            $this->SetXY($this->lMargin, $y + $rowHeight);
+            $this->drawRow($cells, self::LINE_HEIGHT, $height, $offset % 2 === 1 ? self::ROW_FILL : null);
         }
 
+        $this->columnWidths = [];
+        $this->columnAligns = [];
         $this->SetDrawColor(0, 0, 0);
+        $this->SetFillColor(255, 255, 255);
         $this->SetTextColor(0, 0, 0);
         $this->Ln(4);
     }
 
     /**
-     * Green header band, repeated at the top of every page a table runs onto.
-     *
-     * @param array<int, string> $headers
-     * @param array<int, float> $widths
-     * @param array<int, string> $aligns
+     * @param array<int, array<int, string>> $cells
      */
-    private function drawTableHeader(array $headers, array $widths, array $aligns): void
+    private function drawHeaderRow(array $cells, float $height): void
     {
-        $this->SetFont('Helvetica', 'B', 8);
-        $lineHeight = 4.4;
+        $this->drawRow($cells, self::HEADER_LINE_HEIGHT, $height, self::HEADER_FILL, 'B', self::HEADER_TEXT_COLOR);
+    }
 
-        $cells = [];
-        $lineCount = 1;
-        foreach ($widths as $index => $width) {
-            $cells[$index] = $this->splitLines($this->latin((string) ($headers[$index] ?? '')), $width - 3.0);
-            $lineCount = max($lineCount, count($cells[$index]));
-        }
-        $height = $lineCount * $lineHeight + 3.2;
+    /**
+     * @param array<int, array<int, string>> $cells
+     * @param array<int, int>|null $fill
+     * @param array<int, int>|null $textColor
+     */
+    private function drawRow(array $cells, float $lineHeight, float $height, ?array $fill = null, string $style = '', ?array $textColor = null): void
+    {
+        $this->SetFont('Helvetica', $style, 8);
+        $this->SetTextColor(...($textColor ?? self::TEXT_COLOR));
 
         $x = $this->GetX();
         $y = $this->GetY();
-        $this->SetFillColor(45, 90, 39);
-        $this->SetTextColor(255, 255, 255);
 
-        foreach ($widths as $index => $width) {
-            $this->Rect($x, $y, $width, $height, 'F');
-            $offset = $y + ($height - count($cells[$index]) * $lineHeight) / 2;
+        if ($fill !== null) {
+            $this->SetFillColor(...$fill);
+            $this->Rect($x, $y, array_sum($this->columnWidths), $height, 'F');
+        }
+
+        $this->SetDrawColor(...self::BORDER_COLOR);
+        $this->SetLineWidth(0.2);
+
+        foreach ($this->columnWidths as $index => $width) {
+            $this->Rect($x, $y, $width, $height);
+            $textY = $y + self::PADDING_Y;
             foreach ($cells[$index] as $line) {
-                $this->SetXY($x + 1.5, $offset);
-                $this->Cell($width - 3.0, $lineHeight, $line, 0, 0, $aligns[$index] ?? 'L');
-                $offset += $lineHeight;
+                $this->SetXY($x + self::PADDING_X, $textY);
+                $this->Cell($width - 2 * self::PADDING_X, $lineHeight, $line, 0, 0, $this->columnAligns[$index] ?? 'L');
+                $textY += $lineHeight;
             }
             $x += $width;
         }
 
         $this->SetXY($this->lMargin, $y + $height);
-        $this->SetTextColor(25, 25, 25);
-        $this->SetDrawColor(205, 212, 204);
-        $this->SetLineWidth(0.2);
+        $this->SetTextColor(...self::TEXT_COLOR);
     }
 
     /**
-     * Wrap text to a column width, breaking a single over-long word if needed.
+     * Wrap every cell to its column's inner width. The font is set first so
+     * the measurement uses the same face and size the cells are drawn with.
+     *
+     * @param array<int, string> $values
+     * @return array<int, array<int, string>>
+     */
+    private function wrappedCells(array $values, string $style): array
+    {
+        $this->SetFont('Helvetica', $style, 8);
+        $cells = [];
+        foreach ($this->columnWidths as $index => $width) {
+            $cells[$index] = $this->wrap($this->latin((string) ($values[$index] ?? '')), $width - 2 * self::PADDING_X);
+        }
+
+        return $cells;
+    }
+
+    /**
+     * @param array<int, array<int, string>> $cells
+     */
+    private function rowHeight(array $cells, float $lineHeight): float
+    {
+        return max(1, ...array_map('count', $cells)) * $lineHeight + 2 * self::PADDING_Y;
+    }
+
+    /**
+     * Wrap text to a column width, also breaking a single over-long word.
      *
      * @return array<int, string>
      */
-    private function splitLines(string $text, float $maxWidth): array
+    private function wrap(string $text, float $maxWidth): array
     {
         $text = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
         if ($text === '' || $maxWidth <= 0.0) {
@@ -177,29 +206,35 @@ class PdfReport extends Fpdf
         $lines = [];
         $current = '';
         foreach (explode(' ', $text) as $word) {
-            $candidate = $current === '' ? $word : $current . ' ' . $word;
-            if ($current !== '' && $this->GetStringWidth($candidate) > $maxWidth) {
-                $lines[] = $current;
-                $current = $word;
-            } else {
-                $current = $candidate;
+            if ($current !== '' && $this->GetStringWidth($current . ' ' . $word) <= $maxWidth) {
+                $current .= ' ' . $word;
+                continue;
             }
+            if ($current !== '') {
+                $lines[] = $current;
+            }
+            $current = $word;
         }
-        if ($current !== '') {
-            $lines[] = $current;
-        }
+        $lines[] = $current;
 
         $wrapped = [];
         foreach ($lines as $line) {
-            while (strlen($line) > 1 && $this->GetStringWidth($line) > $maxWidth) {
-                $cut = strlen($line);
-                while ($cut > 1 && $this->GetStringWidth(substr($line, 0, $cut)) > $maxWidth) {
-                    $cut--;
-                }
-                $wrapped[] = substr($line, 0, $cut);
-                $line = trim(substr($line, $cut));
+            if ($this->GetStringWidth($line) <= $maxWidth) {
+                $wrapped[] = $line;
+                continue;
             }
-            $wrapped[] = $line;
+
+            // One byte per character is safe here: latin() has already mapped
+            // the text to FPDF's single-byte Windows-1252 core font encoding.
+            $chunk = '';
+            foreach (str_split($line) as $char) {
+                if ($chunk !== '' && $this->GetStringWidth($chunk . $char) > $maxWidth) {
+                    $wrapped[] = $chunk;
+                    $chunk = '';
+                }
+                $chunk .= $char;
+            }
+            $wrapped[] = $chunk;
         }
 
         return $wrapped;
@@ -208,7 +243,7 @@ class PdfReport extends Fpdf
     /**
      * FPDF core fonts use Windows-1252; transliterate unsupported symbols.
      */
-    private function latin(string $text): string
+    public function latin(string $text): string
     {
         return iconv('UTF-8', 'windows-1252//TRANSLIT', $text) ?: $text;
     }
