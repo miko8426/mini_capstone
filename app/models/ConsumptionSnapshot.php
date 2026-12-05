@@ -35,11 +35,11 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             'INSERT INTO consumption_snapshots
                 (appliance_id, campus_id, office_id, recorded_by,
-                 period_type, period_start, period_end, appliance_name, category_name,
+                 period_type, period_start, period_end, appliance_name,
                  campus_name, office_name, quantity, wattage,
                  daily_operating_hours, days_in_period, total_kwh, rate_per_kwh, electricity_cost,
-                 emission_factor, co2_kg, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $data['appliance_id'] ?? null,
@@ -50,18 +50,15 @@ class ConsumptionSnapshot
             $data['period_start'],
             $data['period_end'],
             $data['appliance_name'],
-            $data['category_name'],
             $data['campus_name'],
             $data['office_name'],
             (int) $data['quantity'],
             $data['wattage'],
             $data['daily_operating_hours'],
-            (int) $data['days_in_period'],
+            round((float) $data['days_in_period'], 2),
             $data['total_kwh'],
             $data['rate_per_kwh'],
             $data['electricity_cost'],
-            $data['emission_factor'],
-            $data['co2_kg'],
             $data['notes'] ?? null,
         ]);
 
@@ -90,8 +87,7 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             "SELECT t.*,
                     ROUND(t.total_kwh * t.window_share, 4) AS window_kwh,
-                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost,
-                    ROUND(t.co2_kg * t.window_share, 4) AS window_co2
+                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost
              FROM (SELECT s.*, {$share} AS window_share FROM consumption_snapshots s {$windowJoin} {$where}) t
              ORDER BY t.period_start DESC, t.id DESC LIMIT {$perPage} OFFSET {$offset}"
         );
@@ -115,8 +111,7 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             "SELECT t.*,
                     ROUND(t.total_kwh * t.window_share, 4) AS window_kwh,
-                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost,
-                    ROUND(t.co2_kg * t.window_share, 4) AS window_co2
+                    ROUND(t.electricity_cost * t.window_share, 2) AS window_cost
              FROM (SELECT s.*, {$share} AS window_share FROM consumption_snapshots s {$windowJoin} {$where}) t
              ORDER BY t.period_start ASC, t.id ASC LIMIT {$limit}"
         );
@@ -158,8 +153,7 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             "SELECT COUNT(*) AS records,
                     COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost
              FROM consumption_snapshots s {$windowJoin} {$where}"
         );
         $stmt->execute(array_merge($windowParams, $params));
@@ -169,7 +163,6 @@ class ConsumptionSnapshot
             'records' => (int) ($row['records'] ?? 0),
             'total_kwh' => (float) ($row['total_kwh'] ?? 0),
             'total_cost' => (float) ($row['total_cost'] ?? 0),
-            'total_co2' => (float) ($row['total_co2'] ?? 0),
         ];
     }
 
@@ -179,7 +172,7 @@ class ConsumptionSnapshot
      * always defaults to a monthly view instead of an all-time total.
      *
      * @param array<string, mixed> $filters
-     * @return array{month: string, records: int, total_kwh: float, total_cost: float, total_co2: float}
+     * @return array{month: string, records: int, total_kwh: float, total_cost: float}
      */
     public function monthlyTotals(array $filters = [], ?string $monthKey = null): array
     {
@@ -204,7 +197,6 @@ class ConsumptionSnapshot
             'records' => $totals['records'],
             'total_kwh' => $totals['total_kwh'],
             'total_cost' => $totals['total_cost'],
-            'total_co2' => $totals['total_co2'],
         ];
     }
 
@@ -217,8 +209,7 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             "SELECT DATE_FORMAT(s.period_start, '%Y-%m') AS month,
                     COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost
              FROM consumption_snapshots s {$windowJoin} {$where}
              GROUP BY month ORDER BY month ASC"
         );
@@ -230,11 +221,10 @@ class ConsumptionSnapshot
     /** @param array<string, mixed> $filters */
     public function summaryBy(string $level, array $filters = [], int $limit = 0): array
     {
-        // Campus, office, category and appliance names are resolved from the
-        // live records so the charts always match the Organization, Categories
-        // and Appliances modules, even after a record is renamed. The name
-        // frozen into the snapshot is only a fallback for records that no
-        // longer exist.
+        // Campus, office and appliance names are resolved from the live
+        // records so the charts always match the Organization and Appliances
+        // modules, even after a record is renamed. The name frozen into the
+        // snapshot is only a fallback for records that no longer exist.
         $groups = [
             'campus' => [
                 'join' => 'LEFT JOIN campuses cp ON cp.id = s.campus_id',
@@ -249,15 +239,6 @@ class ConsumptionSnapshot
                 'name' => 'COALESCE(o.name, s.office_name)',
                 'extra' => ', COALESCE(cp.name, s.campus_name) AS campus_name',
                 'extra_group' => ', COALESCE(cp.name, s.campus_name)',
-            ],
-            // Snapshots store no category id, so the live category is reached
-            // through the appliance record; the frozen name is the fallback.
-            'category' => [
-                'join' => 'LEFT JOIN appliances a ON a.id = s.appliance_id LEFT JOIN appliance_categories ac ON ac.id = a.category_id',
-                'id' => 'COALESCE(ac.id, 0)',
-                'name' => 'COALESCE(ac.name, s.category_name)',
-                'extra' => '',
-                'extra_group' => '',
             ],
             'appliance' => [
                 'join' => 'LEFT JOIN appliances a ON a.id = s.appliance_id',
@@ -284,8 +265,7 @@ class ConsumptionSnapshot
         $stmt = $this->pdo->prepare(
             "SELECT {$idExpr} AS id, {$nameExpr} AS name{$group['extra']},
                     COALESCE(SUM(s.total_kwh * {$share}), 0) AS total_kwh,
-                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost,
-                    COALESCE(SUM(s.co2_kg * {$share}), 0) AS total_co2
+                    COALESCE(SUM(s.electricity_cost * {$share}), 0) AS total_cost
              FROM consumption_snapshots s {$group['join']} {$windowJoin} {$where}
              {$groupSql} ORDER BY total_kwh DESC{$limitSql}"
         );
@@ -294,9 +274,6 @@ class ConsumptionSnapshot
 
         if ($level === 'campus' || $level === 'office') {
             $rows = $this->withEmptyOrganizationRows($level, $rows, $filters);
-        } elseif ($level === 'category') {
-            $categories = $this->pdo->query('SELECT id, name FROM appliance_categories ORDER BY name ASC')->fetchAll();
-            $rows = $this->mergeWithEntities($rows, $categories);
         }
 
         return $rows;
@@ -381,7 +358,6 @@ class ConsumptionSnapshot
                 'campus_name' => (string) ($entity['campus_name'] ?? ''),
                 'total_kwh' => (float) ($usage['total_kwh'] ?? 0),
                 'total_cost' => (float) ($usage['total_cost'] ?? 0),
-                'total_co2' => (float) ($usage['total_co2'] ?? 0),
             ];
         }
 
@@ -392,7 +368,6 @@ class ConsumptionSnapshot
                 'campus_name' => (string) ($leftover['campus_name'] ?? ''),
                 'total_kwh' => (float) ($leftover['total_kwh'] ?? 0),
                 'total_cost' => (float) ($leftover['total_cost'] ?? 0),
-                'total_co2' => (float) ($leftover['total_co2'] ?? 0),
             ];
         }
 
@@ -466,8 +441,8 @@ class ConsumptionSnapshot
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
             $term = '%' . $search . '%';
-            $where[] = '(s.appliance_name LIKE ? OR s.office_name LIKE ? OR s.category_name LIKE ?)';
-            array_push($params, $term, $term, $term);
+            $where[] = '(s.appliance_name LIKE ? OR s.office_name LIKE ?)';
+            array_push($params, $term, $term);
         }
 
         return [$where === [] ? '' : 'WHERE ' . implode(' AND ', $where), $params];

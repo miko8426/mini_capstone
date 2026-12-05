@@ -5,14 +5,18 @@ $today = new DateTimeImmutable('today');
 $oldStart = $old['period_start'] ?? $today->format('Y-m-01');
 $oldEnd = $old['period_end'] ?? $today->format('Y-m-t');
 $rate = $rates['rate_per_kwh'] ?? null;
-$factor = $factors['kg_co2_per_kwh'] ?? null;
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h5 class="mb-1">Record Appliance Usage</h5>
         <p class="text-muted mb-0">PHP performs the official calculation; the preview is for convenience only.</p>
     </div>
-    <a href="/history" class="btn btn-outline-success"><i class="bi bi-clock-history me-1"></i>Usage history</a>
+    <div class="d-flex flex-wrap gap-2">
+        <?php if (\App\Helpers\Auth::canManage()): ?>
+            <a href="/appliances/import" class="btn btn-outline-secondary"><i class="bi bi-upload me-1"></i>Import monthly sheet</a>
+        <?php endif; ?>
+        <a href="/history" class="btn btn-outline-success"><i class="bi bi-clock-history me-1"></i>Usage history</a>
+    </div>
 </div>
 
 <?php if ($errors !== []): ?>
@@ -75,8 +79,7 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
                     </div>
                     <div class="d-flex flex-wrap gap-2 align-items-center">
                         <button class="btn btn-success"><i class="bi bi-calculator me-1"></i>Calculate &amp; save</button>
-                        <span class="text-muted small">Rate: <strong><?= $rate !== null ? 'PHP ' . rtrim(rtrim(number_format((float) $rate, 4), '0'), '.') . '/kWh' : 'not configured' ?></strong>
-                            &middot; Factor: <strong><?= $factor !== null ? rtrim(rtrim(number_format((float) $factor, 6), '0'), '.') . ' kg CO2e/kWh' : 'not configured' ?></strong></span>
+                        <span class="text-muted small">Rate: <strong><?= $rate !== null ? 'PHP ' . rtrim(rtrim(number_format((float) $rate, 4), '0'), '.') . '/kWh' : 'not configured' ?></strong></span>
                     </div>
                 </form>
                 <?php endif; ?>
@@ -92,8 +95,7 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
                     <dt class="col-6">Daily consumption</dt><dd class="col-6" id="previewDaily">— kWh</dd>
                     <dt class="col-6">Weekly consumption</dt><dd class="col-6" id="previewWeekly">— kWh</dd>
                     <dt class="col-6">Period consumption</dt><dd class="col-6" id="previewPeriod">— kWh</dd>
-                    <dt class="col-6">Estimated cost</dt><dd class="col-6" id="previewCost">—</dd>
-                    <dt class="col-6">Carbon emissions</dt><dd class="col-6 mb-0" id="previewCo2">—</dd>
+                    <dt class="col-6">Estimated cost</dt><dd class="col-6 mb-0" id="previewCost">—</dd>
                 </dl>
                 <p class="text-muted small mt-3 mb-0">
                     Formula: (quantity × wattage × hours × days_per_week÷7) ÷ 1000. Period consumption uses the actual inclusive date range.
@@ -107,10 +109,10 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
     <div class="card-header bg-white fw-semibold">Recent recorded usage</div>
     <div class="table-responsive">
         <table class="table mb-0">
-            <thead class="table-light"><tr><th>Period</th><th>Appliance</th><th>Office</th><th class="text-end">kWh</th><th class="text-end">Cost</th><th class="text-end">CO2e</th><th></th></tr></thead>
+            <thead class="table-light"><tr><th>Period</th><th>Appliance</th><th>Office</th><th class="text-end">kWh</th><th class="text-end">Cost</th><th></th></tr></thead>
             <tbody>
             <?php if ($recent === []): ?>
-                <tr><td colspan="7" class="text-center text-muted py-4">No usage records yet. Recorded calculations will appear here.</td></tr>
+                <tr><td colspan="6" class="text-center text-muted py-4">No usage records yet. Recorded calculations will appear here.</td></tr>
             <?php endif; ?>
             <?php foreach ($recent as $row): ?>
                 <tr>
@@ -119,7 +121,6 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
                     <td><?= View::e($row['office_name']) ?></td>
                     <td class="text-end"><?= number_format((float) $row['total_kwh'], 2) ?></td>
                     <td class="text-end">PHP <?= number_format((float) $row['electricity_cost'], 2) ?></td>
-                    <td class="text-end"><?= number_format((float) $row['co2_kg'], 2) ?></td>
                     <td class="text-end"><a class="btn btn-sm btn-outline-success" href="/history/<?= (int) $row['id'] ?>">View</a></td>
                 </tr>
             <?php endforeach; ?>
@@ -131,7 +132,6 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
 <script>
 (() => {
     const rate = <?= json_encode($rate !== null ? (float) $rate : 0) ?>;
-    const factor = <?= json_encode($factor !== null ? (float) $factor : 0) ?>;
     const select = document.getElementById('applianceSelect');
     const hours = document.getElementById('hoursInput');
     const start = document.getElementById('periodStart');
@@ -163,7 +163,6 @@ $factor = $factors['kg_co2_per_kwh'] ?? null;
         document.getElementById('previewWeekly').textContent = fmt(daily * 7) + ' kWh';
         document.getElementById('previewPeriod').textContent = fmt(period) + ' kWh (' + days + ' days)';
         document.getElementById('previewCost').textContent = 'PHP ' + fmt(period * rate);
-        document.getElementById('previewCo2').textContent = fmt(period * factor) + ' kg CO2e';
     }
 
     ['change', 'input'].forEach((eventName) => {

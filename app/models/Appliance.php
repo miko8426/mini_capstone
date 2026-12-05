@@ -27,16 +27,13 @@ class Appliance
      * Shared joined SELECT used by list/detail queries.
      */
     private const BASE_SELECT = "SELECT a.*,
-            c.name AS category_name,
             o.name AS office_name, o.room_number,
             cp.id AS campus_id, cp.name AS campus_name
         FROM appliances a
-        JOIN appliance_categories c ON c.id = a.category_id
         JOIN offices o ON o.id = a.office_id
         JOIN campuses cp ON cp.id = o.campus_id";
 
     private const BASE_FROM = " FROM appliances a
-        JOIN appliance_categories c ON c.id = a.category_id
         JOIN offices o ON o.id = a.office_id
         JOIN campuses cp ON cp.id = o.campus_id";
 
@@ -70,6 +67,26 @@ class Appliance
             'pages' => $pages,
             'per_page' => $perPage,
         ];
+    }
+
+    /**
+     * Every appliance matching the current filters, for the CSV export.
+     *
+     * Same filters and ordering as the list page, without paging, so the file
+     * holds exactly what the screen shows.
+     *
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    public function exportRows(array $filters = []): array
+    {
+        [$where, $params] = $this->buildFilterClause($filters);
+        $stmt = $this->pdo->prepare(
+            self::BASE_SELECT . $where . ' ORDER BY cp.name ASC, o.name ASC, a.name ASC, a.id ASC'
+        );
+        $stmt->execute($params);
+
+        return $stmt->fetchAll();
     }
 
     /**
@@ -119,7 +136,7 @@ class Appliance
      * their accrual on the day they stopped counting instead of dropping the
      * part of the period they were still in service.
      *
-     * @param array<string, mixed> $filters Scope filters (campus_id, office_id, category_id).
+     * @param array<string, mixed> $filters Scope filters (campus_id, office_id).
      * @return array<int, array<string, mixed>>
      */
     public function lifecycle(string $from, string $to, array $filters = []): array
@@ -162,19 +179,22 @@ class Appliance
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO appliances
-                (category_id, office_id, name, brand_model, voltage, wattage, quantity,
-                 daily_operating_hours, usage_frequency, status, status_changed_on)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                (office_id, name, brand_model, serial_number, voltage, wattage, quantity,
+                 daily_operating_hours, year_purchased, remarks,
+                 usage_frequency, status, status_changed_on)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
-            (int) $data['category_id'],
             (int) $data['office_id'],
             $data['name'],
-            $data['brand_model'] !== '' ? $data['brand_model'] : null,
+            self::textOrNull($data['brand_model'] ?? null),
+            self::textOrNull($data['serial_number'] ?? null),
             $data['voltage'],
             $data['wattage'],
             (int) $data['quantity'],
             $data['daily_operating_hours'],
+            isset($data['year_purchased']) && $data['year_purchased'] !== '' ? (int) $data['year_purchased'] : null,
+            self::textOrNull($data['remarks'] ?? null),
             $data['usage_frequency'],
             $data['status'],
             // Added already retired? Remember the day it was not counted from.
@@ -195,8 +215,9 @@ class Appliance
         // right, and the CASE has to compare against the previous status.
         $stmt = $this->pdo->prepare(
             'UPDATE appliances
-             SET category_id = ?, office_id = ?, name = ?, brand_model = ?, voltage = ?,
-                 wattage = ?, quantity = ?, daily_operating_hours = ?, usage_frequency = ?,
+             SET office_id = ?, name = ?, brand_model = ?, serial_number = ?, voltage = ?,
+                 wattage = ?, quantity = ?, daily_operating_hours = ?, year_purchased = ?, remarks = ?,
+                 usage_frequency = ?,
                  status_changed_on = CASE
                      WHEN ? = \'active\' AND status <> \'active\' THEN ?
                      WHEN ? <> \'active\' AND status = \'active\' THEN ?
@@ -207,14 +228,16 @@ class Appliance
         );
         $today = date('Y-m-d');
         $stmt->execute([
-            (int) $data['category_id'],
             (int) $data['office_id'],
             $data['name'],
-            $data['brand_model'] !== '' ? $data['brand_model'] : null,
+            self::textOrNull($data['brand_model'] ?? null),
+            self::textOrNull($data['serial_number'] ?? null),
             $data['voltage'],
             $data['wattage'],
             (int) $data['quantity'],
             $data['daily_operating_hours'],
+            isset($data['year_purchased']) && $data['year_purchased'] !== '' ? (int) $data['year_purchased'] : null,
+            self::textOrNull($data['remarks'] ?? null),
             $data['usage_frequency'],
             $data['status'],
             $today,
@@ -225,6 +248,17 @@ class Appliance
         ]);
 
         return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * An optional text field as the form and the importer hand it over: an
+     * empty string is stored as NULL so it never reads back as a value.
+     */
+    private static function textOrNull(mixed $value): ?string
+    {
+        $value = trim((string) $value);
+
+        return $value === '' ? null : $value;
     }
 
     public function updateStatus(int $id, string $status): bool
@@ -253,17 +287,54 @@ class Appliance
 
     /**
      * Whether an active appliance with this name already exists in the office.
-     * Used by bulk import to reject duplicate rows.
+     * Both the manual form and bulk import use this to keep one row per
+     * appliance, so usage is never split across two near-identical records.
+     * Pass the record's own id when editing, so it does not match itself.
      */
-    public function existsInOffice(string $name, int $officeId): bool
+    public function existsInOffice(string $name, int $officeId, ?int $excludeId = null): bool
     {
-        $stmt = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM appliances
-             WHERE office_id = ? AND archived_at IS NULL AND LOWER(name) = LOWER(?)'
-        );
-        $stmt->execute([$officeId, $name]);
+        $sql = 'SELECT COUNT(*) FROM appliances
+                WHERE office_id = ? AND archived_at IS NULL AND LOWER(name) = LOWER(?)';
+        $params = [$officeId, $name];
+
+        if ($excludeId !== null) {
+            $sql .= ' AND id <> ?';
+            $params[] = $excludeId;
+        }
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
 
         return (int) $stmt->fetchColumn() > 0;
+    }
+
+    /**
+     * The active appliance with this name in the office, used by bulk import
+     * to overwrite an existing description for the selected month instead of
+     * inserting a second appliance.
+     *
+     * When the row carries a serial number the match also requires it: a sheet
+     * often lists two units of the same model, and they are different
+     * appliances.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByNameInOffice(string $name, int $officeId, ?string $serial = null): ?array
+    {
+        $sql = self::BASE_SELECT . ' WHERE a.office_id = ? AND a.archived_at IS NULL AND LOWER(a.name) = LOWER(?)';
+        $params = [$officeId, $name];
+
+        $serial = trim((string) $serial);
+        if ($serial !== '') {
+            $sql .= ' AND a.serial_number = ?';
+            $params[] = $serial;
+        }
+
+        $stmt = $this->pdo->prepare($sql . ' ORDER BY a.id ASC LIMIT 1');
+        $stmt->execute($params);
+        $appliance = $stmt->fetch();
+
+        return $appliance === false ? null : $appliance;
     }
 
     /**
@@ -382,7 +453,6 @@ class Appliance
                        COUNT(*) AS appliance_count,
                        COALESCE(SUM(a.quantity), 0) AS total_quantity
                 FROM appliances a
-                JOIN appliance_categories c ON c.id = a.category_id
                 JOIN offices o ON o.id = a.office_id
                 JOIN campuses cp ON cp.id = o.campus_id
                 WHERE " . implode(' AND ', $where) . "
@@ -422,16 +492,15 @@ class Appliance
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
             $term = '%' . $search . '%';
-            $where[] = '(a.name LIKE ? OR a.brand_model LIKE ? OR c.name LIKE ? OR o.name LIKE ? OR cp.name LIKE ?)';
-            array_push($params, $term, $term, $term, $term, $term);
+            $where[] = '(a.name LIKE ? OR a.brand_model LIKE ? OR o.name LIKE ? OR cp.name LIKE ?)';
+            array_push($params, $term, $term, $term, $term);
         }
 
         return [' WHERE ' . implode(' AND ', $where), $params];
     }
 
     /**
-     * Campus/office/category restrictions shared by the list and lifecycle
-     * queries.
+     * Campus/office restrictions shared by the list and lifecycle queries.
      *
      * @param array<string, mixed> $filters
      * @return array{0: array<int, string>, 1: array<int, mixed>}
@@ -442,7 +511,6 @@ class Appliance
         $params = [];
 
         foreach ([
-            'category_id' => 'a.category_id',
             'campus_id' => 'cp.id',
             'office_id' => 'o.id',
         ] as $key => $column) {

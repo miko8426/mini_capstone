@@ -218,7 +218,7 @@ class RecycleBinController extends BaseController
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: only a System Administrator can manage deleted accounts.');
+            exit('Access Denied: only a Admin can manage deleted accounts.');
         }
     }
 

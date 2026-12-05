@@ -122,23 +122,23 @@ class Auth
 
     public static function isAdmin(): bool
     {
-        return self::hasRole('Super Admin');
+        return self::hasRole('Admin');
     }
 
     /**
-     * Administrators, campus managers and department auditors may manage data.
-     * Viewers are read-only.
+     * Admins, campus directors and staff may manage data; these three are the
+     * only roles the system defines.
      */
     public static function canManage(): bool
     {
         $role = Session::get('user_role');
 
-        return in_array($role, ['Super Admin', 'Campus Manager', 'Department Auditor'], true);
+        return in_array($role, ['Admin', 'Campus Director', 'Staff'], true);
     }
 
     /**
-     * Only administrators may manage organization records, users, rates,
-     * emission factors and thresholds.
+     * Only an admin may manage organization records, users, rates and
+     * thresholds.
      */
     public static function canAdminister(): bool
     {

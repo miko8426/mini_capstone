@@ -37,19 +37,22 @@ class NotificationService
     private Notification $notifications;
     private ApplianceEstimateService $estimates;
     private PDO $pdo;
+    private ?ThresholdAutomationService $automation;
 
     public function __construct(
         ?Threshold $thresholds = null,
         ?ConsumptionSnapshot $snapshots = null,
         ?Notification $notifications = null,
         ?ApplianceEstimateService $estimates = null,
-        ?PDO $pdo = null
+        ?PDO $pdo = null,
+        ?ThresholdAutomationService $automation = null
     ) {
         $this->thresholds = $thresholds ?? new Threshold();
         $this->snapshots = $snapshots ?? new ConsumptionSnapshot();
         $this->notifications = $notifications ?? new Notification();
         $this->estimates = $estimates ?? new ApplianceEstimateService();
         $this->pdo = $pdo ?? Database::getInstance()->getConnection();
+        $this->automation = $automation;
     }
 
     /**
@@ -63,6 +66,7 @@ class NotificationService
         $created = 0;
         $checked = 0;
         $exceeded = [];
+        $limits = [];
 
         foreach ($this->thresholds->all() as $threshold) {
             $checked++;
@@ -72,7 +76,7 @@ class NotificationService
                 $start,
                 $end
             );
-            $limit = (float) $threshold['monthly_kwh_limit'];
+            $limit = $this->limitFor($threshold, $monthKey, $limits);
             if ($limit <= 0 || $used <= 0) {
                 continue;
             }
@@ -94,6 +98,9 @@ class NotificationService
                 $percentage,
                 number_format($limit, 2)
             );
+            if ((string) ($threshold['mode'] ?? 'manual') === 'automatic') {
+                $message .= ' The limit is generated from the active appliance inventory.';
+            }
 
             $exceeded[] = [
                 'threshold' => $threshold,
@@ -156,8 +163,10 @@ class NotificationService
             return $result;
         }
 
-        $periodKey = $now->format('Y-m') . self::PROJECTION_PERIOD_SUFFIX;
+        $monthKey = $now->format('Y-m');
+        $periodKey = $monthKey . self::PROJECTION_PERIOD_SUFFIX;
         $monthToDate = [];
+        $limits = [];
 
         foreach ($this->thresholds->all() as $threshold) {
             $scopeType = (string) $threshold['scope_type'];
@@ -169,7 +178,7 @@ class NotificationService
                 continue;
             }
 
-            $limit = (float) $threshold['monthly_kwh_limit'];
+            $limit = $this->limitFor($threshold, $monthKey, $limits);
             if ($limit <= 0) {
                 continue;
             }
@@ -219,6 +228,9 @@ class NotificationService
                 $percentage,
                 $now->format('F Y')
             );
+            if ((string) ($threshold['mode'] ?? 'manual') === 'automatic') {
+                $message .= ' The limit is generated from the active appliance inventory.';
+            }
 
             $result['projected'][] = [
                 'threshold_id' => (int) $threshold['id'],
@@ -246,6 +258,41 @@ class NotificationService
         }
 
         return $result;
+    }
+
+    /**
+     * The monthly limit a threshold is tested against.
+     *
+     * A manual threshold keeps the administrator's figure. An automatic one is
+     * derived from the active inventory for the month being evaluated, so
+     * adding, retiring or re-rating an appliance updates its limit without
+     * anyone editing the threshold.
+     *
+     * @param array<string, mixed> $threshold
+     * @param array<string, float> $cache One limit per scope and month per run.
+     */
+    private function limitFor(array $threshold, string $monthKey, array &$cache): float
+    {
+        if ((string) ($threshold['mode'] ?? 'manual') !== 'automatic') {
+            return (float) $threshold['monthly_kwh_limit'];
+        }
+
+        $key = $monthKey . '|' . $threshold['scope_type'] . ':' . $threshold['scope_id'];
+        if (!array_key_exists($key, $cache)) {
+            $cache[$key] = $this->automation()->limitFor(
+                (string) $threshold['scope_type'],
+                (int) $threshold['scope_id'],
+                $monthKey,
+                (float) ($threshold['tolerance_percentage'] ?? ThresholdAutomationService::DEFAULT_TOLERANCE)
+            ) ?? 0.0;
+        }
+
+        return $cache[$key];
+    }
+
+    private function automation(): ThresholdAutomationService
+    {
+        return $this->automation ??= new ThresholdAutomationService($this->pdo);
     }
 
     /**
@@ -289,7 +336,7 @@ class NotificationService
                 FROM users u
                 JOIN roles r ON r.id = u.role_id
                 WHERE u.status = 'active' AND u.deleted_at IS NULL AND (
-                    r.name = 'Super Admin'";
+                    r.name = 'Admin'";
         $params = [];
 
         foreach (['campus_id' => $campusId, 'office_id' => $officeId] as $column => $value) {

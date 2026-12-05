@@ -139,7 +139,6 @@ $canManage = $canManage ?? false;
                         <?php endif; ?>
                     </th>
                     <th>Appliance</th>
-                    <th>Category</th>
                     <th>Campus / Office</th>
                     <th class="text-center">Qty</th>
                     <th>Deleted</th>
@@ -149,7 +148,7 @@ $canManage = $canManage ?? false;
             <tbody>
             <?php if ($appliances === []): ?>
                 <tr>
-                    <td colspan="7" class="text-center text-muted py-4">
+                    <td colspan="6" class="text-center text-muted py-4">
                         <i class="bi bi-inbox fs-4 d-block mb-1"></i>
                         No deleted appliances.
                     </td>
@@ -170,7 +169,6 @@ $canManage = $canManage ?? false;
                             <div class="text-muted small"><?= View::e($appliance['brand_model']) ?></div>
                         <?php endif; ?>
                     </td>
-                    <td><?= View::e($appliance['category_name']) ?></td>
                     <td>
                         <div><?= View::e($appliance['campus_name']) ?></div>
                         <div class="text-muted small">

@@ -59,27 +59,25 @@ if ($result['period_start'] !== '') {
 }
 
 if ($result['rows'] !== []) {
-    printf("\n%-32s %-23s %5s %12s %13s %10s  %s\n", 'Appliance', 'Period', 'Days', 'kWh', 'Cost (PHP)', 'CO2e (kg)', 'Status');
+    printf("\n%-32s %-23s %5s %12s %13s  %s\n", 'Appliance', 'Period', 'Days', 'kWh', 'Cost (PHP)', 'Status');
     foreach ($result['rows'] as $row) {
         printf(
-            "%-32s %-23s %5d %12s %13s %10s  %s\n",
+            "%-32s %-23s %5d %12s %13s  %s\n",
             $row['appliance_name'],
             $row['period_start'] . ' to ' . $row['period_end'],
-            (int) $row['days'],
+            number_format((float) $row['days'], 2),
             number_format((float) $row['total_kwh'], 2),
             number_format((float) $row['cost'], 2),
-            number_format((float) $row['co2_kg'], 2),
             $row['status']
         );
     }
     printf(
-        "\n%d snapshot(s) %s, %d skipped. Totals: %s kWh / PHP %s / %s kg CO2e.\n",
+        "\n%d snapshot(s) %s, %d skipped. Totals: %s kWh / PHP %s.\n",
         $result['created'],
         $dryRun ? 'would be written' : 'written',
         $result['skipped'],
         number_format($result['kwh'], 2),
-        number_format($result['cost'], 2),
-        number_format($result['co2'], 2)
+        number_format($result['cost'], 2)
     );
 }
 

@@ -19,11 +19,11 @@ return [
         '/offices' => 'OfficeController@index',
 
         /* Appliance inventory */
-        '/appliance-categories' => 'ApplianceCategoryController@index',
         '/appliances' => 'ApplianceController@index',
         '/appliances/create' => 'ApplianceController@create',
         '/appliances/import' => 'ApplianceController@import',
         '/appliances/import/template.csv' => 'ApplianceController@templateCsv',
+        '/appliances/export.csv' => 'ApplianceController@exportCsv',
         '/appliances/{id}' => 'ApplianceController@show',
         '/appliances/{id}/edit' => 'ApplianceController@edit',
 
@@ -31,11 +31,11 @@ return [
         '/usage' => 'UsageController@index',
         '/history' => 'HistoryController@index',
         '/history/{id}' => 'HistoryController@show',
+        '/forecast' => 'ForecastController@index',
         '/analytics' => 'AnalyticsController@index',
 
-        /* Rates, factors, thresholds, notifications */
+        /* Rates, thresholds, notifications */
         '/rates' => 'ElectricityRateController@index',
-        '/emission-factors' => 'EmissionFactorController@index',
         '/thresholds' => 'ThresholdController@index',
         '/notifications' => 'NotificationController@index',
 
@@ -63,9 +63,6 @@ return [
         '/offices/{id}/delete' => 'OfficeController@delete',
 
         /* Appliance inventory */
-        '/appliance-categories' => 'ApplianceCategoryController@store',
-        '/appliance-categories/{id}/update' => 'ApplianceCategoryController@update',
-        '/appliance-categories/{id}/delete' => 'ApplianceCategoryController@delete',
 
         '/appliances' => 'ApplianceController@store',
         '/appliances/import' => 'ApplianceController@previewImport',
@@ -78,19 +75,18 @@ return [
 
         /* Usage */
         '/usage' => 'UsageController@store',
+        '/usage/pause' => 'UsagePauseController@start',
+        '/usage/resume' => 'UsagePauseController@stop',
 
-        /* Rates and factors */
+        /* Rates */
         '/rates' => 'ElectricityRateController@store',
         '/rates/{id}/update' => 'ElectricityRateController@update',
         '/rates/{id}/delete' => 'ElectricityRateController@delete',
 
-        '/emission-factors' => 'EmissionFactorController@store',
-        '/emission-factors/{id}/update' => 'EmissionFactorController@update',
-        '/emission-factors/{id}/delete' => 'EmissionFactorController@delete',
-
         /* Thresholds and notifications */
         '/thresholds' => 'ThresholdController@store',
         '/thresholds/evaluate' => 'ThresholdController@evaluate',
+        '/thresholds/sync' => 'ThresholdController@sync',
         '/thresholds/{id}/update' => 'ThresholdController@update',
         '/thresholds/{id}/delete' => 'ThresholdController@delete',
         '/notifications/read-all' => 'NotificationController@markAllRead',

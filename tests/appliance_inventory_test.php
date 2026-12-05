@@ -12,7 +12,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/../vendor/autoload.php';
 
 use App\Models\Appliance;
-use App\Models\ApplianceCategory;
 use App\Models\Organization;
 
 $failures = 0;
@@ -47,19 +46,14 @@ CREATE TABLE offices (
     name TEXT NOT NULL,
     floor_level INTEGER DEFAULT 1
 );
-CREATE TABLE appliance_categories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE appliances (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    category_id INTEGER NOT NULL,
     office_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     brand_model TEXT NULL,
+    serial_number TEXT NULL,
+    year_purchased INTEGER NULL,
+    remarks TEXT NULL,
     voltage DECIMAL(8,2) NOT NULL DEFAULT 220,
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
@@ -79,22 +73,10 @@ $pdo->exec("INSERT INTO offices (id, campus_id, room_number, name, floor_level) 
     (2, 1, 'ADM-201', 'Dean Office', 2),
     (3, 2, 'ITC-302', 'Computer Lab A', 3)");
 
-$categories = new ApplianceCategory($pdo);
 $appliances = new Appliance($pdo);
 $organization = new Organization($pdo);
 
-echo "Category management\n";
-$catId = $categories->create('Air Conditioning', 'HVAC systems');
-check('create returns an id', $catId > 0);
-check('find returns the created category', ($categories->find($catId)['name'] ?? null) === 'Air Conditioning');
-check('duplicate name detected', $categories->existsByName('Air Conditioning'));
-check('duplicate check ignores own id on update', !$categories->existsByName('Air Conditioning', $catId));
-$categories->update($catId, 'Air Conditioning & Cooling', 'HVAC');
-check('update persists new name', ($categories->find($catId)['name'] ?? null) === 'Air Conditioning & Cooling');
-check('search filter finds category', count($categories->paginate('Cooling')['items']) === 1);
-$cat2 = $categories->create('Lighting', null);
-
-echo "\nOffice-based assignment\n";
+echo "Office-based assignment\n";
 $office = $organization->findOffice(1);
 check('existing office resolves', $office !== null);
 check('office exposes campus id', (int) ($office['campus_id'] ?? 0) === 1);
@@ -103,7 +85,6 @@ check('offices list includes organization path', ($organization->offices()[0]['c
 
 echo "\nAppliance creation\n";
 $applianceId = $appliances->create([
-    'category_id' => $catId,
     'office_id' => 1,
     'name' => 'Split AC 2HP',
     'brand_model' => 'Carrier Inverter',
@@ -117,12 +98,10 @@ $applianceId = $appliances->create([
 check('create returns an id', $applianceId > 0);
 $created = $appliances->find($applianceId);
 check('appliance is assigned to the office', (int) ($created['office_id'] ?? 0) === 1);
-check('detail query resolves category name', ($created['category_name'] ?? '') === 'Air Conditioning & Cooling');
 check('detail query resolves campus/office', ($created['campus_name'] ?? '') === 'Main Campus'
     && ($created['office_name'] ?? '') === 'EE Lab');
 
 $secondId = $appliances->create([
-    'category_id' => $cat2,
     'office_id' => 3,
     'name' => 'Desktop Workstation',
     'brand_model' => 'Dell OptiPlex',
@@ -137,7 +116,6 @@ check('second appliance created in another office', $secondId > 0);
 
 echo "\nEditing\n";
 $updated = $appliances->update($secondId, [
-    'category_id' => $cat2,
     'office_id' => 1,
     'name' => 'Desktop Workstation v2',
     'brand_model' => 'Dell OptiPlex 7090',
@@ -155,11 +133,18 @@ check('office reassigned', (int) ($edited['office_id'] ?? 0) === 1);
 check('status updated', ($edited['status'] ?? '') === 'active');
 check('operating hours updated', (float) ($edited['daily_operating_hours'] ?? 0) === 10.0);
 
+echo "\nDuplicate names in an office\n";
+check('an existing name is detected', $appliances->existsInOffice('Split AC 2HP', 1));
+check('name matching ignores case', $appliances->existsInOffice('split ac 2hp', 1));
+check('the same name in another office is allowed', !$appliances->existsInOffice('Split AC 2HP', 3));
+check('a record can keep its own name', !$appliances->existsInOffice('Split AC 2HP', 1, $applianceId));
+check('another record does not pass as its own', $appliances->existsInOffice('Desktop Workstation v2', 1, $applianceId));
+
+
 echo "\nSearch and filtering\n";
 check('campus filter', $appliances->paginate(['campus_id' => 2])['total'] === 0);
 check('campus filter with matches', $appliances->paginate(['campus_id' => 1])['total'] === 2);
 check('office filter', $appliances->paginate(['office_id' => 3])['total'] === 0);
-check('category filter', $appliances->paginate(['category_id' => $cat2])['total'] === 1);
 check('search by name', $appliances->paginate(['search' => 'Split'])['total'] === 1);
 check('search by office name', $appliances->paginate(['search' => 'EE Lab'])['total'] === 2);
 check('status filter', $appliances->paginate(['status' => 'active'])['total'] === 2);
@@ -175,7 +160,6 @@ check('summary by office returns rows', count($appliances->summaryBy('office')) 
 echo "\nPagination\n";
 for ($i = 1; $i <= 15; $i++) {
     $appliances->create([
-        'category_id' => $cat2,
         'office_id' => 1,
         'name' => sprintf('Bulk Lamp %02d', $i),
         'brand_model' => '',
@@ -204,18 +188,9 @@ echo "\nArchival\n";
 check('archive succeeds', $appliances->archive($applianceId));
 check('archived record excluded from default list', $appliances->paginate(['search' => 'Split AC'])['total'] === 0);
 check('archived record found in archived filter', $appliances->paginate(['status' => 'archived'])['total'] === 1);
-check('active category count drops when archived', $categories->applianceCount($catId) === 0);
-check('category still referenced by archived appliance', $categories->referenceCount($catId) === 1);
 check('archived record cannot change status', !$appliances->updateStatus($applianceId, 'active'));
 check('restore succeeds', $appliances->restore($applianceId));
 check('restored record visible again', $appliances->paginate(['search' => 'Split AC'])['total'] === 1);
-
-echo "\nCategory deletion guard\n";
-check('in-use category reports appliance count', $categories->applianceCount($cat2) > 0);
-check('in-use category blocks deletion by reference count', $categories->referenceCount($cat2) > 0);
-$unusedId = $categories->create('Temporary', null);
-check('unused category count is zero', $categories->applianceCount($unusedId) === 0);
-check('unused category can be deleted', $categories->delete($unusedId) && $categories->find($unusedId) === null);
 
 echo "\n----------------------------------------\n";
 echo "{$checks} checks, {$failures} failure(s)\n";

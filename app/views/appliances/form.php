@@ -55,21 +55,21 @@ $selectedOffice = (int) $value('office_id', 0);
                             <input type="text" class="form-control" id="name" name="name" maxlength="100" required
                                    value="<?= View::e($value('name')) ?>">
                         </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="category_id">Category <span class="text-danger">*</span></label>
-                            <select class="form-select" id="category_id" name="category_id" required>
-                                <option value="">Select category</option>
-                                <?php foreach ($categories as $category): ?>
-                                    <option value="<?= (int) $category['id'] ?>"<?= (int) $value('category_id', 0) === (int) $category['id'] ? ' selected' : '' ?>>
-                                        <?= View::e($category['name']) ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
                         <div class="col-md-6">
                             <label class="form-label" for="brand_model">Brand / Model</label>
                             <input type="text" class="form-control" id="brand_model" name="brand_model" maxlength="100"
                                    value="<?= View::e($value('brand_model')) ?>">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="serial_number">Serial Number</label>
+                            <input type="text" class="form-control" id="serial_number" name="serial_number" maxlength="100"
+                                   value="<?= View::e($value('serial_number')) ?>">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label" for="year_purchased">Year Purchase</label>
+                            <input type="number" class="form-control" id="year_purchased" name="year_purchased"
+                                   min="1900" max="<?= (int) date('Y') + 1 ?>" step="1"
+                                   value="<?= View::e($value('year_purchased')) ?>">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" for="quantity">Quantity <span class="text-danger">*</span></label>
@@ -111,6 +111,10 @@ $selectedOffice = (int) $value('office_id', 0);
                                     </option>
                                 <?php endforeach; ?>
                             </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="remarks">Remarks</label>
+                            <textarea class="form-control" id="remarks" name="remarks" rows="2" maxlength="255"><?= View::e($value('remarks')) ?></textarea>
                         </div>
                         <?php if ($isEdit): ?>
                             <div class="col-md-4">
@@ -205,5 +209,6 @@ $selectedOffice = (int) $value('office_id', 0);
         });
 
         applyOfficeFilter();
+
     });
 </script>

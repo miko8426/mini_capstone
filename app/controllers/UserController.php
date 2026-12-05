@@ -15,6 +15,8 @@ use App\Models\User;
 
 class UserController extends BaseController
 {
+    private const ADMIN_ROLE = 'Admin';
+
     private User $users;
 
     public function __construct()
@@ -111,8 +113,8 @@ class UserController extends BaseController
             $this->redirect('/users');
         }
 
-        if ($user['role_name'] === 'Super Admin' && $status !== 'active' && $this->users->activeAdminCount() <= 1) {
-            Session::flash('error', 'At least one active System Administrator must remain.');
+        if ($user['role_name'] === 'Admin' && $status !== 'active' && $this->users->activeAdminCount() <= 1) {
+            Session::flash('error', 'At least one active Admin must remain.');
             $this->redirect('/users');
         }
 
@@ -139,8 +141,8 @@ class UserController extends BaseController
             $this->redirect('/users');
         }
 
-        if ($user['role_name'] === 'Super Admin' && $user['status'] === 'active' && $this->users->activeAdminCount() <= 1) {
-            Session::flash('error', 'At least one active System Administrator must remain.');
+        if ($user['role_name'] === 'Admin' && $user['status'] === 'active' && $this->users->activeAdminCount() <= 1) {
+            Session::flash('error', 'At least one active Admin must remain.');
             $this->redirect('/users');
         }
 
@@ -178,9 +180,23 @@ class UserController extends BaseController
         ];
         $errors = [];
 
-        $roleIds = array_map(static fn ($role) => (int) $role['id'], $this->users->roles());
+        $roles = $this->users->roles();
+        $roleIds = array_map(static fn ($role) => (int) $role['id'], $roles);
         if (!in_array($data['role_id'], $roleIds, true)) {
             $errors[] = 'Select a valid role.';
+        } else {
+            $roleName = '';
+            foreach ($roles as $role) {
+                if ((int) $role['id'] === $data['role_id']) {
+                    $roleName = (string) $role['name'];
+                    break;
+                }
+            }
+            // Admin accounts are not created from User Management: only an existing
+            // admin may keep that role while editing their own account.
+            if ($roleName === self::ADMIN_ROLE && !$this->keepsAdminRole($exceptId)) {
+                $errors[] = 'The Admin role cannot be assigned here. Choose Campus Director or Staff.';
+            }
         }
         if ($data['first_name'] === '' || $data['last_name'] === '') {
             $errors[] = 'First and last name are required.';
@@ -214,11 +230,22 @@ class UserController extends BaseController
         return [$data, $errors];
     }
 
+    private function keepsAdminRole(?int $userId): bool
+    {
+        if ($userId === null) {
+            return false;
+        }
+
+        $existing = $this->users->find($userId);
+
+        return $existing !== null && $existing['role_name'] === self::ADMIN_ROLE;
+    }
+
     private function guardAdmin(): void
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: only a System Administrator can manage users.');
+            exit('Access Denied: only a Admin can manage users.');
         }
     }
 

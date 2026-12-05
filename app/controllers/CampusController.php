@@ -145,7 +145,7 @@ class CampusController extends BaseController
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: organization records can only be managed by a System Administrator.');
+            exit('Access Denied: organization records can only be managed by a Admin.');
         }
     }
 

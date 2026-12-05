@@ -14,6 +14,7 @@ use App\Models\Campus;
 use App\Models\Office;
 use App\Models\Threshold;
 use App\Services\NotificationService;
+use App\Services\ThresholdAutomationService;
 
 class ThresholdController extends BaseController
 {
@@ -30,6 +31,30 @@ class ThresholdController extends BaseController
         $this->guardAdmin();
         $page = max(1, (int) ($_GET['page'] ?? 1));
         $result = $this->thresholds->paginate($page);
+        $monthKey = date('Y-m');
+        $automation = new ThresholdAutomationService();
+
+        // Automatic limits are recalculated for the current month, so the table
+        // shows what the inventory adds up to rather than the value stored at
+        // the last sync.
+        foreach ($result['items'] as &$threshold) {
+            if ((string) ($threshold['mode'] ?? 'manual') !== 'automatic') {
+                continue;
+            }
+
+            $threshold['auto_basis'] = $automation->baseline(
+                (string) $threshold['scope_type'],
+                (int) $threshold['scope_id'],
+                $monthKey
+            );
+            $threshold['auto_limit'] = $automation->limitFor(
+                (string) $threshold['scope_type'],
+                (int) $threshold['scope_id'],
+                $monthKey,
+                (float) ($threshold['tolerance_percentage'] ?? ThresholdAutomationService::DEFAULT_TOLERANCE)
+            );
+        }
+        unset($threshold);
 
         View::render('thresholds/index', [
             'pageTitle' => 'Consumption Thresholds',
@@ -40,7 +65,8 @@ class ThresholdController extends BaseController
             'pages' => $result['pages'],
             'scopeOptions' => $this->scopeOptions(),
             'csrfToken' => Session::generateCsrfToken(),
-            'monthKey' => date('Y-m'),
+            'monthKey' => $monthKey,
+            'defaultTolerance' => ThresholdAutomationService::DEFAULT_TOLERANCE,
         ]);
     }
 
@@ -55,7 +81,14 @@ class ThresholdController extends BaseController
             $this->redirect('/thresholds');
         }
 
-        $id = $this->thresholds->create($data['scope_type'], $data['scope_id'], $data['limit'], $data['alert']);
+        $id = $this->thresholds->create(
+            $data['scope_type'],
+            $data['scope_id'],
+            $data['limit'],
+            $data['alert'],
+            $data['mode'],
+            $data['tolerance']
+        );
         Audit::record('CREATE', 'consumption_thresholds', $id, 'Created threshold for ' . $data['scope_type'] . ' #' . $data['scope_id']);
         Session::flash('success', 'Consumption threshold created.');
         $this->redirect('/thresholds');
@@ -77,7 +110,15 @@ class ThresholdController extends BaseController
             $this->redirect('/thresholds');
         }
 
-        $this->thresholds->update($id, $data['scope_type'], $data['scope_id'], $data['limit'], $data['alert']);
+        $this->thresholds->update(
+            $id,
+            $data['scope_type'],
+            $data['scope_id'],
+            $data['limit'],
+            $data['alert'],
+            $data['mode'],
+            $data['tolerance']
+        );
         Audit::record('UPDATE', 'consumption_thresholds', $id, 'Updated threshold');
         Session::flash('success', 'Consumption threshold updated.');
         $this->redirect('/thresholds');
@@ -124,6 +165,44 @@ class ThresholdController extends BaseController
         $this->redirect('/thresholds');
     }
 
+    /**
+     * Create or refresh the automatic limits from the current inventory.
+     */
+    public function sync(): void
+    {
+        $this->guardAdmin();
+        $this->guardCsrf('/thresholds');
+
+        $monthKey = trim((string) ($_POST['month'] ?? date('Y-m')));
+        if (!preg_match('/^\d{4}-\d{2}$/', $monthKey)) {
+            Session::flash('error', 'Select a valid reporting month.');
+            $this->redirect('/thresholds');
+        }
+
+        $result = (new ThresholdAutomationService())->sync($monthKey);
+        Audit::record(
+            'SYNC',
+            'consumption_thresholds',
+            null,
+            sprintf(
+                'Generated automatic thresholds for %s: %d created, %d refreshed, %d manual kept',
+                $monthKey,
+                $result['created'],
+                $result['updated'],
+                $result['kept']
+            )
+        );
+
+        Session::flash('success', sprintf(
+            'Automatic thresholds for %s: %d created, %d refreshed from the inventory, %d manual threshold(s) left unchanged.',
+            $monthKey,
+            $result['created'],
+            $result['updated'],
+            $result['kept']
+        ));
+        $this->redirect('/thresholds');
+    }
+
     /** @return array<string, array<string, string>> */
     private function scopeOptions(): array
     {
@@ -152,11 +231,18 @@ class ThresholdController extends BaseController
         $scope = trim((string) ($input['scope'] ?? ''));
         [$scopeType, $scopeIdRaw] = array_pad(explode(':', $scope, 2), 2, '');
         $scopeId = (int) $scopeIdRaw;
+        $mode = (string) ($input['mode'] ?? 'manual');
+        if (!in_array($mode, Threshold::MODES, true)) {
+            $mode = 'manual';
+        }
+
         $data = [
             'scope_type' => $scopeType,
             'scope_id' => $scopeId,
+            'mode' => $mode,
             'limit' => (float) ($input['monthly_kwh_limit'] ?? 0),
             'alert' => (float) ($input['alert_percentage'] ?? 80),
+            'tolerance' => (float) ($input['tolerance_percentage'] ?? ThresholdAutomationService::DEFAULT_TOLERANCE),
         ];
         $errors = [];
 
@@ -169,9 +255,30 @@ class ThresholdController extends BaseController
             $errors[] = 'A threshold already exists for that record.';
         }
 
-        if ($data['limit'] <= 0 || $data['limit'] > 100000000) {
+        if ($mode === 'automatic') {
+            if ($data['tolerance'] < 0 || $data['tolerance'] > 100) {
+                $errors[] = 'Tolerance must be between 0 and 100 percent.';
+            }
+
+            // The limit is generated from the inventory, so a scope without an
+            // appliance that draws power has nothing to measure a month against.
+            if ($errors === []) {
+                $limit = (new ThresholdAutomationService())->limitFor(
+                    $scopeType,
+                    $scopeId,
+                    date('Y-m'),
+                    $data['tolerance']
+                );
+                if ($limit === null) {
+                    $errors[] = 'That scope has no active appliance drawing power, so an automatic limit cannot be generated. Add appliances first or use a manual limit.';
+                } else {
+                    $data['limit'] = $limit;
+                }
+            }
+        } elseif ($data['limit'] <= 0 || $data['limit'] > 100000000) {
             $errors[] = 'Monthly kWh limit must be greater than 0.';
         }
+
         if ($data['alert'] < 1 || $data['alert'] > 100) {
             $errors[] = 'Alert percentage must be between 1 and 100.';
         }
@@ -183,7 +290,7 @@ class ThresholdController extends BaseController
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: only a System Administrator can manage thresholds.');
+            exit('Access Denied: only a Admin can manage thresholds.');
         }
     }
 

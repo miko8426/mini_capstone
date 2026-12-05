@@ -42,7 +42,6 @@ class AnalyticsController extends BaseController
         $trend = $snapshots->monthlyTrend($filters);
         $byCampus = $snapshots->summaryBy('campus', $filters);
         $byOffice = $snapshots->summaryBy('office', $filters);
-        $byCategory = $snapshots->summaryBy('category', $filters);
         $topAppliances = $snapshots->summaryBy('appliance', $filters, 10);
 
         // Nothing recorded for this window? Project it from the active inventory
@@ -61,17 +60,14 @@ class AnalyticsController extends BaseController
                 'records' => count($estimate['appliances']),
                 'total_kwh' => $estimate['total_kwh'],
                 'total_cost' => $estimate['total_cost'],
-                'total_co2' => $estimate['total_co2'],
             ];
             $trend = $estimate['appliances'] === [] ? [] : [[
                 'month' => substr($estimate['period_start'], 0, 7),
                 'total_kwh' => $estimate['total_kwh'],
                 'total_cost' => $estimate['total_cost'],
-                'total_co2' => $estimate['total_co2'],
             ]];
             $byCampus = $this->groupEstimates($estimate['appliances'], 'campus');
             $byOffice = $this->groupEstimates($estimate['appliances'], 'office');
-            $byCategory = $this->groupEstimates($estimate['appliances'], 'category');
             $topAppliances = array_slice($this->groupEstimates($estimate['appliances'], 'appliance'), 0, 10);
         }
 
@@ -98,7 +94,6 @@ class AnalyticsController extends BaseController
             'trend' => $trend,
             'byCampus' => $byCampus,
             'byOffice' => $byOffice,
-            'byCategory' => $byCategory,
             'topAppliances' => $topAppliances,
             'campuses' => $organization->campuses(Auth::scope()),
             'offices' => $organization->offices(Auth::scope()),
@@ -117,7 +112,6 @@ class AnalyticsController extends BaseController
         $map = [
             'campus' => ['campus_id', 'campus_name'],
             'office' => ['office_id', 'office_name'],
-            'category' => ['category_id', 'category_name'],
             'appliance' => ['id', 'name'],
         ];
 
@@ -137,12 +131,10 @@ class AnalyticsController extends BaseController
                     'campus_name' => (string) ($row['campus_name'] ?? ''),
                     'total_kwh' => 0.0,
                     'total_cost' => 0.0,
-                    'total_co2' => 0.0,
                 ];
             }
             $grouped[$id]['total_kwh'] += (float) $row['total_kwh'];
             $grouped[$id]['total_cost'] += (float) $row['total_cost'];
-            $grouped[$id]['total_co2'] += (float) $row['total_co2'];
         }
 
         $result = array_values($grouped);

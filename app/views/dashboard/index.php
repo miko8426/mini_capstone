@@ -7,7 +7,6 @@ $cards = [
     ['label' => 'Total Appliances', 'value' => number_format((int) $stats['total_appliances']), 'icon' => 'bi-plug', 'href' => '/appliances', 'period' => '', 'live' => ''],
     ['label' => 'Estimated Monthly Electricity Consumption', 'value' => number_format((float) $stats['total_consumption'], 3) . ' kWh', 'icon' => 'bi-lightning-charge', 'href' => '/history', 'period' => $monthLabel, 'live' => 'kwh'],
     ['label' => 'Estimated Monthly Electricity Expenses', 'value' => 'PHP ' . number_format((float) $stats['total_cost'], 2), 'icon' => 'bi-cash-stack', 'href' => '/analytics', 'period' => $monthLabel, 'live' => 'cost'],
-    ['label' => 'Estimated Monthly Carbon Emissions', 'value' => number_format((float) $stats['total_emissions'], 3) . ' kg', 'icon' => 'bi-cloud', 'href' => '/analytics', 'period' => $monthLabel, 'live' => 'co2'],
     ['label' => 'Total Offices', 'value' => number_format((int) $stats['total_offices']), 'icon' => 'bi-door-open', 'href' => '/offices', 'period' => '', 'live' => ''],
     ['label' => 'High-Consumption Appliances', 'value' => number_format((int) $stats['high_consumption']), 'icon' => 'bi-fire', 'href' => '/analytics', 'period' => '', 'live' => ''],
 ];
@@ -22,9 +21,20 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
             Institutional Overview
             <span class="badge text-bg-success fw-normal"><i class="bi bi-broadcast me-1"></i>Live · every second</span>
         </h5>
-        <p class="text-muted mb-0">Month to date: every appliance accrues from the day it was added (or last returned to service) and stops on the day it was retired, archived or decommissioned. Today counts only up to the current second, and the consumption, cost and carbon cards are recomputed every second. Analytics and History use the same basis for the same month.</p>
+        <p class="text-muted mb-0">Month to date: every appliance accrues from the day it was added (or last returned to service) and stops on the day it was retired, archived or decommissioned. Today counts only up to the current second, and the consumption and cost cards are recomputed every second. A brownout pause stops every appliance at once and the paused time is excluded from these figures. Analytics and History use the same basis for the same month.</p>
     </div>
-    <?php if ($canRecord): ?><a href="/usage" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Record usage</a><?php endif; ?>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <?php if (($usagePause ?? null) === null && $canRecord): ?>
+            <form method="post" action="/usage/pause" class="m-0"
+                  data-confirm="Every appliance stops accruing usage until you resume. Use this when the power goes out."
+                  data-confirm-title="Pause all usage?"
+                  data-confirm-button="Yes, pause usage">
+                <input type="hidden" name="csrf_token" value="<?= View::e($csrfToken) ?>">
+                <button class="btn btn-outline-danger"><i class="bi bi-pause-circle me-1"></i>Pause all usage</button>
+            </form>
+        <?php endif; ?>
+        <?php if ($canRecord): ?><a href="/usage" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Record usage</a><?php endif; ?>
+    </div>
 </div>
 
 <div class="row g-3">
@@ -102,17 +112,16 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
             </div>
             <div class="table-responsive">
                 <table class="table mb-0">
-                    <thead class="table-light"><tr><th>Period</th><th>Appliance</th><th class="text-end">kWh</th><th class="text-end">CO2e</th></tr></thead>
+                    <thead class="table-light"><tr><th>Period</th><th>Appliance</th><th class="text-end">kWh</th></tr></thead>
                     <tbody>
                     <?php if ($recent === []): ?>
-                        <tr><td colspan="4" class="text-center text-muted py-4">No historical records yet.</td></tr>
+                        <tr><td colspan="3" class="text-center text-muted py-4">No historical records yet.</td></tr>
                     <?php endif; ?>
                     <?php foreach ($recent as $row): ?>
                         <tr>
                             <td><a href="/history/<?= (int) $row['id'] ?>"><?= View::e($row['period_start']) ?> to <?= View::e($row['period_end']) ?></a></td>
                             <td><?= View::e($row['appliance_name']) ?></td>
                             <td class="text-end"><?= number_format((float) $row['total_kwh'], 2) ?></td>
-                            <td class="text-end"><?= number_format((float) $row['co2_kg'], 2) ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -150,7 +159,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const fields = {
         kwh: {base: live.kwh, rate: live.kwh_per_second, decimals: 3, prefix: '', suffix: ' kWh'},
         cost: {base: live.cost, rate: live.cost_per_second, decimals: 2, prefix: 'PHP ', suffix: ''},
-        co2: {base: live.co2, rate: live.co2_per_second, decimals: 3, prefix: '', suffix: ' kg'},
     };
     // Values are recomputed from the server snapshot on every tick (instead of
     // being accumulated) so they stay exact and never drift during a session.

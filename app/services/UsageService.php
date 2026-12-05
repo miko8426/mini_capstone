@@ -8,7 +8,6 @@ use App\Models\Appliance;
 use App\Models\ConsumptionSnapshot;
 use App\Models\Database;
 use App\Models\ElectricityRate;
-use App\Models\EmissionFactor;
 use DateTimeImmutable;
 
 /**
@@ -18,16 +17,13 @@ class UsageService
 {
     private ConsumptionSnapshot $snapshots;
     private ElectricityRate $rates;
-    private EmissionFactor $factors;
 
     public function __construct(
         ?ConsumptionSnapshot $snapshots = null,
-        ?ElectricityRate $rates = null,
-        ?EmissionFactor $factors = null
+        ?ElectricityRate $rates = null
     ) {
         $this->snapshots = $snapshots ?? new ConsumptionSnapshot();
         $this->rates = $rates ?? new ElectricityRate();
-        $this->factors = $factors ?? new EmissionFactor();
     }
 
     /**
@@ -76,12 +72,8 @@ class UsageService
         }
 
         $rate = $this->rates->applicableOn($start);
-        $factor = $this->factors->applicableOn($start);
         if ($rate === null) {
             $errors[] = 'No active electricity rate is configured for this period. Ask an administrator to add one.';
-        }
-        if ($factor === null) {
-            $errors[] = 'No active emission factor is configured for this period. Ask an administrator to add one.';
         }
 
         if ($errors !== []) {
@@ -98,8 +90,7 @@ class UsageService
             $effectiveHours,
             $start,
             $end,
-            (float) $rate['rate_per_kwh'],
-            (float) $factor['kg_co2_per_kwh']
+            (float) $rate['rate_per_kwh']
         );
 
         $pdo = Database::getInstance()->getConnection();
@@ -118,7 +109,6 @@ class UsageService
             'period_start' => $start,
             'period_end' => $end,
             'appliance_name' => $appliance['name'],
-            'category_name' => $appliance['category_name'],
             'campus_name' => $appliance['campus_name'],
             'office_name' => $appliance['office_name'],
             'quantity' => (int) $appliance['quantity'],
@@ -128,8 +118,6 @@ class UsageService
             'total_kwh' => $result['total_kwh'],
             'rate_per_kwh' => (float) $rate['rate_per_kwh'],
             'electricity_cost' => $result['cost'],
-            'emission_factor' => (float) $factor['kg_co2_per_kwh'],
-            'co2_kg' => $result['co2_kg'],
             'notes' => $notes !== '' ? $notes : null,
         ]);
 
@@ -138,7 +126,6 @@ class UsageService
             'snapshot_id' => $snapshotId,
             'result' => array_merge($result, [
                 'rate_per_kwh' => (float) $rate['rate_per_kwh'],
-                'emission_factor' => (float) $factor['kg_co2_per_kwh'],
                 'appliance_name' => $appliance['name'],
             ]),
         ];

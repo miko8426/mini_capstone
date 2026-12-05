@@ -7,16 +7,15 @@ USE `eco_metrics_db`;
 -- Disable foreign key checks for clean table recreation if needed
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS `usage_pauses`;
 DROP TABLE IF EXISTS `audit_logs`;
 DROP TABLE IF EXISTS `notifications`;
 DROP TABLE IF EXISTS `consumption_snapshots`;
 DROP TABLE IF EXISTS `consumption_thresholds`;
 DROP TABLE IF EXISTS `consumption_records`;
-DROP TABLE IF EXISTS `emission_factors`;
 DROP TABLE IF EXISTS `electricity_rates`;
 DROP TABLE IF EXISTS `appliance_usage_records`;
 DROP TABLE IF EXISTS `appliances`;
-DROP TABLE IF EXISTS `appliance_categories`;
 DROP TABLE IF EXISTS `offices`;
 DROP TABLE IF EXISTS `campuses`;
 DROP TABLE IF EXISTS `user_permissions`;
@@ -94,35 +93,26 @@ ALTER TABLE `users`
     ADD CONSTRAINT `fk_users_office` FOREIGN KEY (`office_id`) REFERENCES `offices` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
     ADD INDEX `idx_users_scope` (`campus_id`, `office_id`);
 
--- 8. APPLIANCE CATEGORIES TABLE
-CREATE TABLE `appliance_categories` (
-    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    `name` VARCHAR(100) NOT NULL UNIQUE,
-    `description` VARCHAR(255) NULL,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 -- 9. APPLIANCES TABLE
 CREATE TABLE `appliances` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    `category_id` INT UNSIGNED NOT NULL,
     `office_id` INT UNSIGNED NOT NULL,
     `name` VARCHAR(100) NOT NULL,
     `brand_model` VARCHAR(100) NULL,
+    `serial_number` VARCHAR(100) NULL DEFAULT NULL,
     `voltage` DECIMAL(8, 2) NOT NULL DEFAULT 220.00,
     `wattage` DECIMAL(10, 2) NOT NULL,
     `quantity` INT UNSIGNED NOT NULL DEFAULT 1,
     `daily_operating_hours` DECIMAL(5, 2) NOT NULL DEFAULT 0.00,
+    `year_purchased` SMALLINT UNSIGNED NULL DEFAULT NULL,
+    `remarks` VARCHAR(255) NULL DEFAULT NULL,
     `usage_frequency` ENUM('daily', 'weekly', 'monthly', 'occasional') NOT NULL DEFAULT 'daily',
     `status` ENUM('active', 'under_maintenance', 'decommissioned') DEFAULT 'active',
     `archived_at` TIMESTAMP NULL DEFAULT NULL,
     `status_changed_on` DATE NULL DEFAULT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    CONSTRAINT `fk_appliances_category` FOREIGN KEY (`category_id`) REFERENCES `appliance_categories` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT `fk_appliances_office` FOREIGN KEY (`office_id`) REFERENCES `offices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
-    INDEX `idx_appliances_category` (`category_id`),
     INDEX `idx_appliances_office` (`office_id`),
     INDEX `idx_appliances_status` (`status`),
     INDEX `idx_appliances_archived` (`archived_at`)
@@ -155,22 +145,9 @@ CREATE TABLE `electricity_rates` (
     UNIQUE KEY `uk_rates_effective_date` (`effective_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 12. EMISSION FACTORS TABLE
-CREATE TABLE `emission_factors` (
-    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    `factor_name` VARCHAR(100) NOT NULL,
-    `kg_co2_per_kwh` DECIMAL(10, 6) NOT NULL,
-    `source` VARCHAR(255) NULL,
-    `effective_date` DATE NOT NULL,
-    `is_active` TINYINT(1) DEFAULT 1,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY `uk_factors_effective_date` (`effective_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- 13. IMMUTABLE CONSUMPTION SNAPSHOTS TABLE
--- Every calculation stores the appliance specifications and the rate/factor
--- that were applied, so later edits never rewrite history.
+-- 12. IMMUTABLE CONSUMPTION SNAPSHOTS TABLE
+-- Every calculation stores the appliance specifications and the electricity
+-- rate that were applied, so later edits never rewrite history.
 CREATE TABLE `consumption_snapshots` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `appliance_id` INT UNSIGNED NULL,
@@ -181,18 +158,15 @@ CREATE TABLE `consumption_snapshots` (
     `period_start` DATE NOT NULL,
     `period_end` DATE NOT NULL,
     `appliance_name` VARCHAR(100) NOT NULL,
-    `category_name` VARCHAR(100) NOT NULL,
     `campus_name` VARCHAR(100) NOT NULL,
     `office_name` VARCHAR(100) NOT NULL,
     `quantity` INT UNSIGNED NOT NULL,
     `wattage` DECIMAL(10, 2) NOT NULL,
     `daily_operating_hours` DECIMAL(5, 2) NOT NULL,
-    `days_in_period` INT UNSIGNED NOT NULL,
+    `days_in_period` DECIMAL(6, 2) NOT NULL,
     `total_kwh` DECIMAL(14, 4) NOT NULL,
     `rate_per_kwh` DECIMAL(10, 4) NOT NULL,
     `electricity_cost` DECIMAL(14, 2) NOT NULL,
-    `emission_factor` DECIMAL(10, 6) NOT NULL,
-    `co2_kg` DECIMAL(14, 4) NOT NULL,
     `notes` VARCHAR(255) NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_snapshot_appliance` FOREIGN KEY (`appliance_id`) REFERENCES `appliances` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
@@ -223,13 +197,15 @@ CREATE TABLE `consumption_records` (
     INDEX `idx_consumption_dates` (`billing_period_start`, `billing_period_end`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 15. CONSUMPTION THRESHOLDS TABLE (administrator configurable, any scope)
+-- 15. CONSUMPTION THRESHOLDS TABLE (manual, or generated from the inventory)
 CREATE TABLE `consumption_thresholds` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `scope_type` ENUM('campus', 'office', 'appliance') NOT NULL,
     `scope_id` INT UNSIGNED NOT NULL,
+    `mode` ENUM('manual', 'automatic') NOT NULL DEFAULT 'manual',
     `monthly_kwh_limit` DECIMAL(12, 2) NOT NULL,
     `alert_percentage` DECIMAL(5, 2) DEFAULT 80.00,
+    `tolerance_percentage` DECIMAL(5, 2) NOT NULL DEFAULT 10.00,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `uk_threshold_scope` (`scope_type`, `scope_id`)
@@ -268,7 +244,21 @@ CREATE TABLE `audit_logs` (
     INDEX `idx_audit_entity` (`entity`, `entity_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 18. SYSTEM SETTINGS TABLE
+-- 18. USAGE PAUSES TABLE (brownout intervals, one open at a time)
+CREATE TABLE `usage_pauses` (
+    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `started_at` DATETIME NOT NULL,
+    `ended_at` DATETIME NULL DEFAULT NULL,
+    `started_by` INT UNSIGNED NULL DEFAULT NULL,
+    `ended_by` INT UNSIGNED NULL DEFAULT NULL,
+    `note` VARCHAR(255) NULL DEFAULT NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_pause_started_by` FOREIGN KEY (`started_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT `fk_pause_ended_by` FOREIGN KEY (`ended_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+    INDEX `idx_pause_open` (`ended_at`, `started_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 19. SYSTEM SETTINGS TABLE
 CREATE TABLE `system_settings` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `setting_key` VARCHAR(100) NOT NULL UNIQUE,

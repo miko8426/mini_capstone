@@ -21,13 +21,12 @@ $dailyKwh = ((int) $record['quantity'] * (float) $record['wattage'] * (float) $r
             <div class="card-body">
                 <dl class="row mb-0">
                     <dt class="col-sm-5">Appliance</dt><dd class="col-sm-7"><?= View::e($record['appliance_name']) ?></dd>
-                    <dt class="col-sm-5">Category</dt><dd class="col-sm-7"><?= View::e($record['category_name']) ?></dd>
                     <dt class="col-sm-5">Campus</dt><dd class="col-sm-7"><?= View::e($record['campus_name']) ?></dd>
                     <dt class="col-sm-5">Office</dt><dd class="col-sm-7"><?= View::e($record['office_name']) ?></dd>
                     <dt class="col-sm-5">Quantity</dt><dd class="col-sm-7"><?= (int) $record['quantity'] ?></dd>
                     <dt class="col-sm-5">Wattage</dt><dd class="col-sm-7"><?= number_format((float) $record['wattage'], 2) ?> W</dd>
                     <dt class="col-sm-5">Daily operating hours</dt><dd class="col-sm-7"><?= number_format((float) $record['daily_operating_hours'], 2) ?> h</dd>
-                    <dt class="col-sm-5">Reporting period</dt><dd class="col-sm-7"><?= View::e($record['period_start']) ?> to <?= View::e($record['period_end']) ?> (<?= (int) $record['days_in_period'] ?> days)</dd>
+                    <dt class="col-sm-5">Reporting period</dt><dd class="col-sm-7"><?= View::e($record['period_start']) ?> to <?= View::e($record['period_end']) ?> (<?= rtrim(rtrim(number_format((float) $record['days_in_period'], 2, '.', ''), '0'), '.') ?> days)</dd>
                     <dt class="col-sm-5">Notes</dt><dd class="col-sm-7 mb-0"><?= View::e($record['notes'] ?? '—') ?></dd>
                 </dl>
             </div>
@@ -37,9 +36,8 @@ $dailyKwh = ((int) $record['quantity'] * (float) $record['wattage'] * (float) $r
             <div class="card-header bg-white fw-semibold">Calculation breakdown</div>
             <div class="card-body">
                 <p class="mb-2"><strong>Daily kWh</strong> = (<?= (int) $record['quantity'] ?> × <?= number_format((float) $record['wattage'], 2) ?> W × <?= number_format((float) $record['daily_operating_hours'], 2) ?> h) ÷ 1000 = <strong><?= number_format($dailyKwh, 4) ?> kWh</strong></p>
-                <p class="mb-2"><strong>Period kWh</strong> = <?= number_format($dailyKwh, 4) ?> × <?= (int) $record['days_in_period'] ?> days = <strong><?= number_format((float) $record['total_kwh'], 4) ?> kWh</strong></p>
-                <p class="mb-2"><strong>Cost</strong> = <?= number_format((float) $record['total_kwh'], 4) ?> × PHP <?= number_format((float) $record['rate_per_kwh'], 4) ?> = <strong>PHP <?= number_format((float) $record['electricity_cost'], 2) ?></strong></p>
-                <p class="mb-0"><strong>Emissions</strong> = <?= number_format((float) $record['total_kwh'], 4) ?> × <?= number_format((float) $record['emission_factor'], 6) ?> = <strong><?= number_format((float) $record['co2_kg'], 4) ?> kg CO2e</strong></p>
+                <p class="mb-2"><strong>Period kWh</strong> = <?= number_format($dailyKwh, 4) ?> × <?= rtrim(rtrim(number_format((float) $record['days_in_period'], 2, '.', ''), '0'), '.') ?> days = <strong><?= number_format((float) $record['total_kwh'], 4) ?> kWh</strong></p>
+                <p class="mb-0"><strong>Cost</strong> = <?= number_format((float) $record['total_kwh'], 4) ?> × PHP <?= number_format((float) $record['rate_per_kwh'], 4) ?> = <strong>PHP <?= number_format((float) $record['electricity_cost'], 2) ?></strong></p>
             </div>
         </div>
     </div>
@@ -47,10 +45,9 @@ $dailyKwh = ((int) $record['quantity'] * (float) $record['wattage'] * (float) $r
     <div class="col-lg-5">
         <div class="card stat-card mb-3"><div class="card-body"><h6 class="text-muted mb-1">Electricity consumed</h6><h3 class="mb-0"><?= number_format((float) $record['total_kwh'], 2) ?> kWh</h3></div></div>
         <div class="card stat-card mb-3"><div class="card-body"><h6 class="text-muted mb-1">Electricity cost</h6><h3 class="mb-0">PHP <?= number_format((float) $record['electricity_cost'], 2) ?></h3></div></div>
-        <div class="card stat-card mb-3"><div class="card-body"><h6 class="text-muted mb-1">Carbon emissions</h6><h3 class="mb-0"><?= number_format((float) $record['co2_kg'], 2) ?> kg CO2e</h3></div></div>
         <div class="alert alert-light border mb-0">
             <i class="bi bi-shield-lock me-1 text-success"></i>
-            This record is read-only. Editing the appliance or the current electricity rate/factor will not change these values.
+            This record is read-only. Editing the appliance or the current electricity rate will not change these values.
         </div>
     </div>
 </div>

@@ -9,9 +9,9 @@ $active = $active ?? '';
 $navItems = [
     ['key' => 'dashboard', 'href' => '/dashboard', 'icon' => 'bi-speedometer2', 'label' => 'Dashboard'],
     ['key' => 'appliances', 'href' => '/appliances', 'icon' => 'bi-plug', 'label' => 'Appliances'],
-    ['key' => 'categories', 'href' => '/appliance-categories', 'icon' => 'bi-tags', 'label' => 'Categories'],
     ['key' => 'usage', 'href' => '/usage', 'icon' => 'bi-clock-history', 'label' => 'Record Usage'],
     ['key' => 'history', 'href' => '/history', 'icon' => 'bi-journal-text', 'label' => 'History'],
+    ['key' => 'forecast', 'href' => '/forecast', 'icon' => 'bi-graph-up-arrow', 'label' => 'Forecasting'],
     ['key' => 'analytics', 'href' => '/analytics', 'icon' => 'bi-graph-up', 'label' => 'Analytics'],
     ['key' => 'reports', 'href' => '/reports', 'icon' => 'bi-file-earmark-pdf', 'label' => 'PDF Reports'],
 ];
@@ -19,7 +19,6 @@ $navItems = [
 $adminItems = [
     ['key' => 'organization', 'href' => '/campuses', 'icon' => 'bi-buildings', 'label' => 'Organization'],
     ['key' => 'rates', 'href' => '/rates', 'icon' => 'bi-currency-exchange', 'label' => 'Electricity Rates'],
-    ['key' => 'factors', 'href' => '/emission-factors', 'icon' => 'bi-cloud-haze2', 'label' => 'Emission Factors'],
     ['key' => 'thresholds', 'href' => '/thresholds', 'icon' => 'bi-sliders', 'label' => 'Thresholds'],
     ['key' => 'users', 'href' => '/users', 'icon' => 'bi-people', 'label' => 'Users'],
     ['key' => 'audit', 'href' => '/audit-logs', 'icon' => 'bi-shield-check', 'label' => 'Audit Logs'],

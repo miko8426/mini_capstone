@@ -80,7 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     <p class="text-muted small mb-3">
                         <?php if ($key === 'inventory'): ?>Appliance specifications, office assignment and status.
-                        <?php elseif ($key === 'sustainability'): ?>Institution-wide totals with campus and category contribution.
+                        <?php elseif ($key === 'sustainability'): ?>Institution-wide totals with campus contribution.
                         <?php elseif ($key === 'high-consumption'): ?>The twenty highest-consuming appliances for the selected filters.
                         <?php else: ?>Totals and breakdowns generated from saved consumption snapshots.
                         <?php endif; ?>

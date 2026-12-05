@@ -48,7 +48,7 @@ class AuditLogController extends BaseController
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: only a System Administrator can view audit logs.');
+            exit('Access Denied: only a Admin can view audit logs.');
         }
     }
 }

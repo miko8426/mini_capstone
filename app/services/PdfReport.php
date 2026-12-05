@@ -24,6 +24,10 @@ class PdfReport extends Fpdf
     private const ROW_FILL = [244, 249, 243];
     private const BORDER_COLOR = [205, 212, 204];
 
+    /** Institutional seal shown on every page, relative to the public folder. */
+    private const LOGO_FILE = '/assets/img/chmsu-logo.jpg';
+    private const LOGO_WIDTH = 16.0;
+
     public string $reportTitle = '';
     public string $institution = 'Eco Metrics University';
     public string $generatedAt = '';
@@ -38,13 +42,21 @@ class PdfReport extends Fpdf
 
     public function Header(): void
     {
+        $startY = $this->GetY();
+        $logoWidth = $this->drawLogo($this->lMargin, $startY);
+        $indent = $logoWidth > 0.0 ? $logoWidth + 4.0 : 0.0;
+        $textWidth = $this->GetPageWidth() - $this->lMargin - $this->rMargin - $indent;
+
         $this->SetFont('Helvetica', 'B', 15);
-        $this->Cell(0, 8, $this->latin($this->institution), 0, 1, 'C');
+        $this->SetXY($this->lMargin + $indent, $startY);
+        $this->Cell($textWidth, 8, $this->latin($this->institution), 0, 1, 'C');
         $this->SetFont('Helvetica', '', 9);
         $this->SetTextColor(90, 90, 90);
-        $this->Cell(0, 5, 'Eco Metrics - Energy Consumption & Sustainability Monitoring System', 0, 1, 'C');
-        $this->Ln(2);
+        $this->SetX($this->lMargin + $indent);
+        $this->Cell($textWidth, 5, 'Eco Metrics - Energy Consumption & Sustainability Monitoring System', 0, 1, 'C');
         $this->SetTextColor(0, 0, 0);
+        // The report details start below the tallest of the two header blocks.
+        $this->SetY(max($this->GetY() + 2, $startY + $logoWidth));
         $this->SetFont('Helvetica', 'B', 12);
         $this->Cell(0, 7, $this->latin($this->reportTitle), 0, 1, 'L');
         $this->SetFont('Helvetica', '', 8);
@@ -61,6 +73,26 @@ class PdfReport extends Fpdf
         $this->SetLineWidth(0.2);
         $this->SetDrawColor(0, 0, 0);
         $this->Ln(3);
+    }
+
+    /**
+     * Draw the institutional seal and return the width it occupies, or 0 when
+     * the image is missing so a report still renders without it.
+     */
+    private function drawLogo(float $x, float $y): float
+    {
+        $path = dirname(__DIR__, 2) . '/public' . self::LOGO_FILE;
+        if (!is_file($path)) {
+            return 0.0;
+        }
+
+        try {
+            $this->Image($path, $x, $y, self::LOGO_WIDTH);
+        } catch (\Throwable) {
+            return 0.0;
+        }
+
+        return self::LOGO_WIDTH;
     }
 
     public function Footer(): void

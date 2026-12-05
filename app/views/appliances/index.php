@@ -14,22 +14,26 @@ $summary = $summary ?? [];
 $stats = $stats ?? ['count' => 0, 'total_quantity' => 0, 'kwh_per_day' => 0];
 $search = (string) ($filters['search'] ?? '');
 $hasFilters = $search !== ''
-    || (int) ($filters['category_id'] ?? 0) > 0
     || (int) ($filters['campus_id'] ?? 0) > 0
     || (int) ($filters['office_id'] ?? 0) > 0
     || (string) ($filters['status'] ?? '') !== '';
+$exportQuery = View::query(['page' => null]);
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h5 class="mb-1">Appliance Inventory</h5>
         <p class="text-muted mb-0">Assign appliances to existing offices and track their operating profile.</p>
     </div>
-    <?php if ($canManage): ?>
-        <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
+        <a href="/appliances/export.csv<?= $exportQuery !== '' ? '?' . View::e($exportQuery) : '' ?>"
+           class="btn btn-outline-secondary" title="Download these appliances as CSV">
+            <i class="bi bi-filetype-csv me-1"></i>Export CSV
+        </a>
+        <?php if ($canManage): ?>
             <a href="/appliances/import" class="btn btn-outline-success"><i class="bi bi-upload me-1"></i>Import File</a>
             <a href="/appliances/create" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Add Appliance</a>
-        </div>
-    <?php endif; ?>
+        <?php endif; ?>
+    </div>
 </div>
 
 <div class="row g-3 mb-3">
@@ -66,17 +70,6 @@ $hasFilters = $search !== ''
                 <label class="form-label" for="filterSearch">Search</label>
                 <input type="search" class="form-control" id="filterSearch" name="search"
                        value="<?= View::e($search) ?>" placeholder="Name, brand, office, campus...">
-            </div>
-            <div class="col-6 col-md-4 col-lg-2">
-                <label class="form-label" for="filterCategory">Category</label>
-                <select class="form-select" id="filterCategory" name="category_id">
-                    <option value="">All categories</option>
-                    <?php foreach ($categories ?? [] as $category): ?>
-                        <option value="<?= (int) $category['id'] ?>"<?= (int) ($filters['category_id'] ?? 0) === (int) $category['id'] ? ' selected' : '' ?>>
-                            <?= View::e($category['name']) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
             </div>
             <div class="col-6 col-md-4 col-lg-2">
                 <label class="form-label" for="filterCampus">Campus</label>
@@ -147,7 +140,6 @@ $hasFilters = $search !== ''
                             </th>
                         <?php endif; ?>
                         <th>Appliance</th>
-                        <th>Category</th>
                         <th>Campus / Office</th>
                         <th class="text-center">Qty</th>
                         <th class="text-end">Wattage</th>
@@ -159,7 +151,7 @@ $hasFilters = $search !== ''
                 <tbody>
                     <?php if (empty($appliances)): ?>
                         <tr>
-                            <td colspan="<?= $canManage ? 9 : 8 ?>" class="text-center text-muted py-5">
+                            <td colspan="<?= $canManage ? 8 : 7 ?>" class="text-center text-muted py-5">
                                 <i class="bi bi-inbox fs-3 d-block mb-2"></i>
                                 No appliances match the current filters.
                             </td>
@@ -188,7 +180,6 @@ $hasFilters = $search !== ''
                                         <div class="text-muted small"><?= View::e($appliance['brand_model']) ?></div>
                                     <?php endif; ?>
                                 </td>
-                                <td><?= View::e($appliance['category_name']) ?></td>
                                 <td>
                                     <div><?= View::e($appliance['campus_name']) ?></div>
                                     <div class="text-muted small">

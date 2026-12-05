@@ -12,7 +12,6 @@ use App\Middleware\AuthMiddleware;
 use App\Models\Appliance;
 use App\Models\ConsumptionSnapshot;
 use App\Models\ElectricityRate;
-use App\Models\EmissionFactor;
 use App\Services\CalculationService;
 use App\Services\NotificationService;
 use App\Services\UsageService;
@@ -40,7 +39,6 @@ class UsageController extends BaseController
             'appliances' => $this->appliances->allActive(Auth::scope()),
             'recent' => $recent['items'],
             'rates' => (new ElectricityRate())->applicableOn(date('Y-m-d')),
-            'factors' => (new EmissionFactor())->applicableOn(date('Y-m-d')),
             'csrfToken' => Session::generateCsrfToken(),
             'errors' => [],
             'old' => [],
@@ -77,7 +75,6 @@ class UsageController extends BaseController
                 'appliances' => $this->appliances->allActive(Auth::scope()),
                 'recent' => $this->snapshots->paginate($filters, 1, 8)['items'],
                 'rates' => (new ElectricityRate())->applicableOn(date('Y-m-d')),
-                'factors' => (new EmissionFactor())->applicableOn(date('Y-m-d')),
                 'csrfToken' => Session::generateCsrfToken(),
                 'errors' => $outcome['errors'],
                 'old' => $_POST,
@@ -100,10 +97,9 @@ class UsageController extends BaseController
         Session::flash(
             'success',
             sprintf(
-                'Usage saved. %s kWh consumed, PHP %s cost, %s kg CO2e emitted.',
+                'Usage saved. %s kWh consumed, PHP %s cost.',
                 number_format((float) ($result['total_kwh'] ?? 0), 2),
-                number_format((float) ($result['cost'] ?? 0), 2),
-                number_format((float) ($result['co2_kg'] ?? 0), 2)
+                number_format((float) ($result['cost'] ?? 0), 2)
             )
         );
         $this->redirect('/history/' . $outcome['snapshot_id']);

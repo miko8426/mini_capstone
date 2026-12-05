@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Helpers\View;
 use App\Models\Appliance;
 use App\Models\ConsumptionSnapshot;
 use App\Models\Database;
@@ -19,7 +20,6 @@ class ReportService
         'office' => 'Office Electricity Consumption Report',
         'inventory' => 'Appliance Inventory Report',
         'expense' => 'Electricity Expense Report',
-        'carbon' => 'Carbon Emission Report',
         'history' => 'Historical Consumption Report',
         'high-consumption' => 'High-Consumption Appliance Report',
         'sustainability' => 'Institutional Sustainability Summary',
@@ -56,7 +56,6 @@ class ReportService
             'office' => $this->summaryReport($pdf, 'office', 'Consumption by office', $filters),
             'inventory' => $this->inventoryReport($pdf, $filters),
             'expense' => $this->expenseReport($pdf, $filters),
-            'carbon' => $this->carbonReport($pdf, $filters),
             'history' => $this->historyReport($pdf, $filters),
             'high-consumption' => $this->highConsumptionReport($pdf, $filters),
             'sustainability' => $this->sustainabilityReport($pdf, $filters),
@@ -82,11 +81,10 @@ class ReportService
                 $name,
                 number_format((float) $row['total_kwh'], 2),
                 number_format((float) $row['total_cost'], 2),
-                number_format((float) $row['total_co2'], 2),
             ];
         }
         $this->heading($pdf, $caption);
-        $this->renderTable($pdf, ['Name', 'Consumption (kWh)', 'Cost (PHP)', 'Emissions (kg CO2e)'], $rows, [80, 35, 40, 35], ['L', 'R', 'R', 'R']);
+        $this->renderTable($pdf, ['Name', 'Consumption (kWh)', 'Cost (PHP)'], $rows, [100, 45, 45], ['L', 'R', 'R']);
         $this->totalsLine($pdf);
     }
 
@@ -98,7 +96,6 @@ class ReportService
         foreach ($result['items'] as $item) {
             $rows[] = [
                 (string) $item['name'],
-                (string) $item['category_name'],
                 (string) $item['office_name'] . (!empty($item['campus_name']) ? ' (' . $item['campus_name'] . ')' : ''),
                 (string) $item['quantity'],
                 number_format((float) $item['wattage'], 2),
@@ -109,10 +106,11 @@ class ReportService
         $this->heading($pdf, 'Appliance inventory (' . count($rows) . ' appliance records)');
         $this->renderTable(
             $pdf,
-            ['Appliance', 'Category', 'Office', 'Qty', 'Watts', 'Hrs/day', 'Status'],
+            ['Appliance', 'Office', 'Qty', 'Watts', 'Hrs/day', 'Status'],
             $rows,
-            [48, 38, 42, 12, 18, 14, 18],
-            ['L', 'L', 'L', 'R', 'R', 'R', 'L']
+            // Must total the 190 mm content width (210 mm page - 2 x 10 mm margin).
+            [55, 50, 12, 18, 15, 40],
+            ['L', 'L', 'R', 'R', 'R', 'L']
         );
     }
 
@@ -134,22 +132,6 @@ class ReportService
     }
 
     /** @param array<string, mixed> $filters */
-    private function carbonReport(PdfReport $pdf, array $filters): void
-    {
-        $rows = [];
-        foreach ($this->snapshots->summaryBy('campus', $filters) as $row) {
-            $rows[] = [
-                (string) $row['name'],
-                number_format((float) $row['total_kwh'], 2),
-                number_format((float) $row['total_co2'], 2),
-            ];
-        }
-        $this->heading($pdf, 'Carbon emissions by campus');
-        $this->renderTable($pdf, ['Campus', 'Consumption (kWh)', 'Emissions (kg CO2e)'], $rows, [90, 50, 50], ['L', 'R', 'R']);
-        $this->totalsLine($pdf);
-    }
-
-    /** @param array<string, mixed> $filters */
     private function historyReport(PdfReport $pdf, array $filters): void
     {
         $rows = [];
@@ -160,20 +142,18 @@ class ReportService
                 (string) $row['office_name'] . (!empty($row['campus_name']) ? ' (' . $row['campus_name'] . ')' : ''),
                 number_format((float) ($row['window_kwh'] ?? $row['total_kwh']), 2),
                 number_format((float) ($row['window_cost'] ?? $row['electricity_cost']), 2),
-                number_format((float) ($row['window_co2'] ?? $row['co2_kg']), 2),
                 number_format((float) $row['rate_per_kwh'], 4),
-                number_format((float) $row['emission_factor'], 4),
             ];
         }
         $this->heading($pdf, 'Historical consumption snapshots');
         $this->renderTable(
             $pdf,
-            ['Period', 'Appliance', 'Office', 'kWh', 'Cost', 'CO2e', 'Rate', 'Factor'],
+            ['Period', 'Appliance', 'Office', 'kWh', 'Cost', 'Rate'],
             $rows,
             // Must total the 190 mm content width (210 mm page - 2 x 10 mm margin),
             // and Office has to hold "Dean Office (CHMSU_TALISAY(MAIN-CAMPUS))".
-            [26, 34, 51, 16, 20, 16, 14, 13],
-            ['L', 'L', 'L', 'R', 'R', 'R', 'R', 'R']
+            [30, 40, 60, 20, 22, 18],
+            ['L', 'L', 'L', 'R', 'R', 'R']
         );
         $this->totalsLine($pdf);
     }
@@ -187,11 +167,10 @@ class ReportService
                 (string) $row['name'],
                 number_format((float) $row['total_kwh'], 2),
                 number_format((float) $row['total_cost'], 2),
-                number_format((float) $row['total_co2'], 2),
             ];
         }
         $this->heading($pdf, 'Top 20 appliances by electricity consumption');
-        $this->renderTable($pdf, ['Appliance', 'Consumption (kWh)', 'Cost (PHP)', 'Emissions (kg CO2e)'], $rows, [80, 38, 38, 34], ['L', 'R', 'R', 'R']);
+        $this->renderTable($pdf, ['Appliance', 'Consumption (kWh)', 'Cost (PHP)'], $rows, [100, 45, 45], ['L', 'R', 'R']);
         $this->totalsLine($pdf);
     }
 
@@ -206,8 +185,6 @@ class ReportService
         $pdf->Cell(0, 6, number_format($totals['total_kwh'], 2) . ' kWh', 0, 1);
         $pdf->Cell(60, 6, 'Total electricity expense', 0, 0);
         $pdf->Cell(0, 6, 'PHP ' . number_format($totals['total_cost'], 2), 0, 1);
-        $pdf->Cell(60, 6, 'Total carbon emissions', 0, 0);
-        $pdf->Cell(0, 6, number_format($totals['total_co2'], 2) . ' kg CO2e', 0, 1);
         $pdf->Cell(60, 6, 'Historical records included', 0, 0);
         $pdf->Cell(0, 6, (string) $totals['records'], 0, 1);
         $pdf->Ln(3);
@@ -218,22 +195,10 @@ class ReportService
                 (string) $row['name'],
                 number_format((float) $row['total_kwh'], 2),
                 number_format((float) $row['total_cost'], 2),
-                number_format((float) $row['total_co2'], 2),
             ];
         }
         $this->heading($pdf, 'Campus contribution');
-        $this->renderTable($pdf, ['Campus', 'Consumption (kWh)', 'Cost (PHP)', 'Emissions (kg CO2e)'], $rows, [80, 35, 40, 35], ['L', 'R', 'R', 'R']);
-
-        $rows = [];
-        foreach ($this->snapshots->summaryBy('category', $filters) as $row) {
-            $rows[] = [
-                (string) $row['name'],
-                number_format((float) $row['total_kwh'], 2),
-                number_format((float) $row['total_co2'], 2),
-            ];
-        }
-        $this->heading($pdf, 'Appliance category contribution');
-        $this->renderTable($pdf, ['Category', 'Consumption (kWh)', 'Emissions (kg CO2e)'], $rows, [90, 50, 50], ['L', 'R', 'R']);
+        $this->renderTable($pdf, ['Campus', 'Consumption (kWh)', 'Cost (PHP)'], $rows, [100, 45, 45], ['L', 'R', 'R']);
     }
 
     /**
@@ -280,7 +245,7 @@ class ReportService
     private function totalsLine(PdfReport $pdf): void
     {
         $pdf->SetFont('Helvetica', 'I', 8);
-        $pdf->Cell(0, 5, 'Amounts are based on the frozen electricity rate and emission factor stored in each historical snapshot.', 0, 1);
+        $pdf->Cell(0, 5, 'Amounts are based on the frozen electricity rate stored in each historical snapshot.', 0, 1);
         $pdf->Ln(2);
     }
 

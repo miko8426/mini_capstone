@@ -119,11 +119,6 @@ $emptyOffice = $report['offices'] === [];
                         <td><?= View::e($basisLabel) ?></td>
                     </tr>
                     <tr>
-                        <td>Carbon emissions</td>
-                        <td class="text-end"><?= $amount((float) $report['totals']['total_co2']) ?> kg CO2e</td>
-                        <td><?= View::e($basisLabel) ?></td>
-                    </tr>
-                    <tr>
                         <td>Snapshots in period</td>
                         <td class="text-end"><?= number_format($snapshots) ?></td>
                         <td>Recorded</td>
@@ -149,21 +144,19 @@ $emptyOffice = $report['offices'] === [];
                         <th>Campus</th>
                         <th class="text-end">Consumption (kWh)</th>
                         <th class="text-end">Cost (PHP)</th>
-                        <th class="text-end">Emissions (kg CO2e)</th>
                         <th class="text-end">Share of kWh</th>
                         <th>Basis</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if ($emptyCampus): ?>
-                        <tr><td colspan="6" class="text-center text-muted">No campus figure falls inside this period.</td></tr>
+                        <tr><td colspan="5" class="text-center text-muted">No campus figure falls inside this period.</td></tr>
                     <?php endif; ?>
                     <?php foreach ($report['campuses'] as $row): ?>
                         <tr>
                             <td><?= View::e($row['name']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['total_kwh']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['total_cost']) ?></td>
-                            <td class="text-end"><?= $amount((float) $row['total_co2']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['share']) ?>%</td>
                             <td><?= View::e($rowBasis) ?></td>
                         </tr>
@@ -183,14 +176,13 @@ $emptyOffice = $report['offices'] === [];
                         <th>Campus</th>
                         <th class="text-end">Consumption (kWh)</th>
                         <th class="text-end">Cost (PHP)</th>
-                        <th class="text-end">Emissions (kg CO2e)</th>
                         <th class="text-end">Share of kWh</th>
                         <th>Basis</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if ($emptyOffice): ?>
-                        <tr><td colspan="7" class="text-center text-muted">No office figure falls inside this period.</td></tr>
+                        <tr><td colspan="6" class="text-center text-muted">No office figure falls inside this period.</td></tr>
                     <?php endif; ?>
                     <?php foreach ($report['offices'] as $row): ?>
                         <tr>
@@ -198,7 +190,6 @@ $emptyOffice = $report['offices'] === [];
                             <td><?= View::e($row['campus_name']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['total_kwh']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['total_cost']) ?></td>
-                            <td class="text-end"><?= $amount((float) $row['total_co2']) ?></td>
                             <td class="text-end"><?= $amount((float) $row['share']) ?>%</td>
                             <td><?= View::e($rowBasis) ?></td>
                         </tr>
@@ -209,7 +200,7 @@ $emptyOffice = $report['offices'] === [];
     </section>
 
     <footer class="border-top pt-2 report-meta text-muted">
-        <div>Basis is stated per row: <strong>Recorded</strong> figures are immutable snapshots of filed usage, frozen with the rate and emission factor in force when they were written; <strong>Estimated</strong> figures are projected from the active appliance inventory. The two are never merged in a total.</div>
+        <div>Basis is stated per row: <strong>Recorded</strong> figures are immutable snapshots of filed usage, frozen with the electricity rate in force when they were written; <strong>Estimated</strong> figures are projected from the active appliance inventory. The two are never merged in a total.</div>
         <div class="mt-1">Eco Metrics · generated from the database at <?= View::e($report['generated_at']) ?> · period <?= View::e($report['from']) ?> to <?= View::e($report['to']) ?>.</div>
     </footer>
 </div>

@@ -52,22 +52,19 @@ class HistoryController extends BaseController
                 $records = array_map(static fn (array $appliance): array => [
                     'id' => null,
                     'estimated' => true,
-                    'period_start' => $appliance['active_from'],
-                    'period_end' => $appliance['active_to'] ?? $estimate['period_end'],
+                    'period_start' => $appliance['accrual_from'],
+                    'period_end' => $appliance['accrual_to'] ?? $estimate['period_end'],
                     'appliance_name' => $appliance['name'],
                     'office_name' => $appliance['office_name'],
                     'campus_name' => $appliance['campus_name'],
-                    'category_name' => $appliance['category_name'],
                     'total_kwh' => $appliance['total_kwh'],
                     'rate_per_kwh' => $appliance['rate_per_kwh'] ?? $estimate['rate_per_kwh'],
                     'electricity_cost' => $appliance['total_cost'],
-                    'co2_kg' => $appliance['total_co2'],
                 ], $estimate['appliances']);
 
                 $totals = [
                     'total_kwh' => $estimate['total_kwh'],
                     'total_cost' => $estimate['total_cost'],
-                    'total_co2' => $estimate['total_co2'],
                 ];
                 $result['total'] = count($records);
                 $result['pages'] = 1;

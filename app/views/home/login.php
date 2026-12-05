@@ -11,12 +11,10 @@ $csrfToken = Session::generateCsrfToken();
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login | Eco Metrics - Carlos Hilado Memorial State University</title>
     <link rel="icon" type="image/jpeg" href="/assets/img/chmsu-logo.jpg">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <link href="/assets/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.css">
+    <link href="/assets/vendor/fonts/plus-jakarta-sans.css" rel="stylesheet">
+    <script src="/assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
 
     <style>
         :root {
@@ -257,7 +255,7 @@ $csrfToken = Session::generateCsrfToken();
                 <h3 class="login-title">Eco Metrics</h3>
                 <div class="login-subtitle">Carlos Hilado Memorial State University</div>
                 <div class="badge rounded-pill text-bg-light border px-3 py-1 mt-2 text-muted fw-semibold" style="font-size: 0.72rem;">
-                    Energy &amp; Carbon Portal Sign In
+                    Energy Portal Sign In
                 </div>
             </div>
 

@@ -9,6 +9,17 @@ $requiredColumns = $requiredColumns ?? [];
 $maxRows = $maxRows ?? 500;
 $maxBytes = $maxBytes ?? 2097152;
 $old = $old ?? [];
+$monthFrom = $monthFrom ?? ($old['month_from'] ?? date('Y-m'));
+$monthTo = $monthTo ?? ($old['month_to'] ?? date('Y-m'));
+$maxMonths = (int) ($maxMonths ?? 24);
+
+$previewMonths = is_array($preview['months'] ?? null) ? array_values($preview['months']) : [];
+$previewFrom = $previewMonths !== [] ? (string) $previewMonths[0] : '';
+$previewTo = $previewMonths !== [] ? (string) $previewMonths[count($previewMonths) - 1] : '';
+$monthName = static fn (string $key): string => date('F Y', (int) strtotime($key . '-01'));
+$previewLabel = $previewFrom === ''
+    ? ''
+    : ($previewFrom === $previewTo ? $monthName($previewFrom) : $monthName($previewFrom) . ' to ' . $monthName($previewTo));
 
 $rowValue = static function (array $row, string $key): string {
     return (string) ($row['values'][$key] ?? '');
@@ -40,6 +51,26 @@ $rowValue = static function (array $row, string $key): string {
             <div class="card-body">
                 <form method="POST" action="/appliances/import" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="<?= View::e($csrfToken) ?>">
+                    <div class="row g-3 mb-3">
+                        <div class="col-sm-6">
+                            <label class="form-label" for="import_month_from">Recorded from</label>
+                            <input type="month" class="form-control" id="import_month_from" name="month_from"
+                                   value="<?= View::e($monthFrom) ?>" required>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" for="import_month_to">Recorded to</label>
+                            <input type="month" class="form-control" id="import_month_to" name="month_to"
+                                   value="<?= View::e($monthTo) ?>" required>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-text">
+                                The file's figures are recorded for every month in this range, up to
+                                <?= number_format($maxMonths) ?> months. Use the same month in both fields for a single month.
+                                An appliance whose description already exists is updated for those months instead of being
+                                added a second time.
+                            </div>
+                        </div>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label" for="import_file">CSV or Excel file</label>
                         <input type="file" class="form-control" id="import_file" name="import_file"
@@ -56,6 +87,10 @@ $rowValue = static function (array $row, string $key): string {
                         <a href="/appliances/import/template.csv" class="btn btn-outline-secondary">
                             <i class="bi bi-download me-1"></i>CSV Template
                         </a>
+                    </div>
+                    <div class="form-text">
+                        The template has the expected headings and two example rows: one running unit and one that is
+                        not running. Replace or delete the examples before importing.
                     </div>
                 </form>
 
@@ -87,8 +122,13 @@ $rowValue = static function (array $row, string $key): string {
                     </table>
                 </div>
                 <p class="text-muted small mb-0 mt-2">
-                    Campus, office and category must already exist in the system. Frequency defaults to
-                    <em>daily</em> and status to <em>active</em>. Blank rows are ignored.
+                    The monthly equipment sheet works as-is: <code>Office Equipment Type</code>, <code>Brand/Model</code>,
+                    <code>Status</code>, <code>Quantity</code>, <code>Rating (Watts)</code>, <code>Hours per Day</code>,
+                    <code>Days per Month</code>, <code>Assigned Location</code>, <code>Consumption per Day (kWh)</code> and
+                    <code>Total Consumption</code> are all read. <code>Operational</code> maps to <em>active</em> and
+                    <code>Non-Operational</code> to <em>under maintenance</em>. Consumption per Day is checked against
+                    quantity x watts x hours, and the total against consumption x days. Frequency defaults to
+                    <em>daily</em>. Blank rows are ignored.
                 </p>
             </div>
         </div>
@@ -99,7 +139,11 @@ $rowValue = static function (array $row, string $key): string {
             <div class="card-header bg-white fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <span>Step 2 &middot; Review Validation</span>
                 <?php if ($preview !== null): ?>
-                    <span class="text-muted small"><?= View::e($preview['file']) ?></span>
+                    <span class="text-muted small">
+                        <?= View::e($preview['file']) ?> &middot;
+                        <?= View::e($previewLabel) ?> &middot;
+                        <?= number_format(count($previewMonths)) ?> month<?= count($previewMonths) === 1 ? '' : 's' ?>
+                    </span>
                 <?php endif; ?>
             </div>
             <div class="card-body">
@@ -112,6 +156,12 @@ $rowValue = static function (array $row, string $key): string {
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <span class="badge text-bg-success"><?= number_format((int) $preview['valid']) ?> valid row<?= (int) $preview['valid'] === 1 ? '' : 's' ?></span>
                         <span class="badge text-bg-<?= (int) $preview['invalid'] > 0 ? 'danger' : 'secondary' ?>"><?= number_format((int) $preview['invalid']) ?> invalid row<?= (int) $preview['invalid'] === 1 ? '' : 's' ?></span>
+                        <?php if ((int) ($preview['merged'] ?? 0) > 0): ?>
+                            <span class="badge text-bg-secondary"><?= number_format((int) $preview['merged']) ?> row<?= (int) $preview['merged'] === 1 ? '' : 's' ?> counted as units</span>
+                        <?php endif; ?>
+                        <span class="badge text-bg-light text-dark"><?= number_format(count($previewMonths)) ?> month<?= count($previewMonths) === 1 ? '' : 's' ?></span>
+                        <span class="badge text-bg-warning text-dark"><?= number_format((int) $preview['overwrite']) ?> will overwrite</span>
+                        <span class="badge text-bg-info text-dark"><?= number_format((int) $preview['create']) ?> will be new</span>
                     </div>
 
                     <div class="table-responsive" style="max-height: 24rem; overflow-y: auto;">
@@ -121,10 +171,10 @@ $rowValue = static function (array $row, string $key): string {
                                     <th>Row</th>
                                     <th>Appliance</th>
                                     <th>Campus / Office</th>
-                                    <th>Category</th>
                                     <th class="text-end">Qty</th>
                                     <th class="text-end">Watt</th>
                                     <th class="text-end">Hrs</th>
+                                    <th class="text-end">Days</th>
                                     <th>Result</th>
                                 </tr>
                             </thead>
@@ -143,13 +193,25 @@ $rowValue = static function (array $row, string $key): string {
                                             <div><?= View::e($rowValue($row, 'campus')) ?></div>
                                             <div class="text-muted"><?= View::e($rowValue($row, 'office')) ?></div>
                                         </td>
-                                        <td class="small"><?= View::e($rowValue($row, 'category')) ?></td>
                                         <td class="text-end"><?= View::e($rowValue($row, 'quantity')) ?></td>
                                         <td class="text-end"><?= View::e($rowValue($row, 'wattage')) ?></td>
                                         <td class="text-end"><?= View::e($rowValue($row, 'daily_operating_hours')) ?></td>
+                                        <td class="text-end"><?= View::e($rowValue($row, 'days_per_month')) ?></td>
                                         <td>
-                                            <?php if ($isValid): ?>
-                                                <span class="badge text-bg-success">Valid</span>
+                                            <?php if (isset($row['merged_into'])): ?>
+                                                <span class="badge text-bg-secondary">Units merged</span>
+                                                <div class="text-muted small mt-1">Counted as units of row <?= (int) $row['merged_into'] ?></div>
+                                            <?php elseif ($isValid): ?>
+                                                <?php if ($row['existing']): ?>
+                                                    <span class="badge text-bg-warning text-dark">Overwrite</span>
+                                                <?php else: ?>
+                                                    <span class="badge text-bg-info text-dark">New</span>
+                                                <?php endif; ?>
+                                                <?php if ((int) ($row['merged_rows'] ?? 0) > 0): ?>
+                                                    <div class="text-muted small mt-1">
+                                                        +<?= number_format((int) $row['merged_rows']) ?> row<?= (int) $row['merged_rows'] === 1 ? '' : 's' ?> as units (qty <?= number_format((int) ($row['data']['quantity'] ?? 0)) ?>)
+                                                    </div>
+                                                <?php endif; ?>
                                             <?php else: ?>
                                                 <span class="badge text-bg-danger">Invalid</span>
                                                 <ul class="text-danger small mb-0 ps-3 mt-1">
@@ -169,12 +231,13 @@ $rowValue = static function (array $row, string $key): string {
 
                     <?php if ((int) $preview['valid'] > 0): ?>
                         <p class="text-muted small">
-                            <?= number_format((int) $preview['valid']) ?> row<?= (int) $preview['valid'] === 1 ? '' : 's' ?>
-                            will be added to the inventory<?= (int) $preview['invalid'] > 0 ? ', and the invalid rows above will be skipped' : '' ?>.
+                            <?= number_format((int) $preview['create']) ?> new appliance<?= (int) $preview['create'] === 1 ? '' : 's' ?>
+                            and <?= number_format((int) $preview['overwrite']) ?> existing record<?= (int) $preview['overwrite'] === 1 ? '' : 's' ?>
+                            saved for <?= View::e($previewLabel) ?><?= count($previewMonths) > 1 ? ' (' . number_format(count($previewMonths)) . ' months)' : '' ?><?= (int) $preview['invalid'] > 0 ? '; invalid rows above are skipped' : '' ?>.
                             This writes to the database.
                         </p>
                         <form method="POST" action="/appliances/import/confirm" class="d-flex flex-wrap gap-2"
-                              data-confirm="<?= (int) $preview['valid'] ?> appliance(s) will be added to the inventory."
+                              data-confirm="<?= (int) $preview['valid'] ?> appliance row(s) will be saved for <?= View::e($previewLabel) ?><?= count($previewMonths) > 1 ? ' (' . number_format(count($previewMonths)) . ' months)' : '' ?>."
                               data-confirm-title="Confirm import?"
                               data-confirm-button="Import">
                             <input type="hidden" name="csrf_token" value="<?= View::e($csrfToken) ?>">

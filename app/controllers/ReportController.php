@@ -134,7 +134,6 @@ class ReportController extends BaseController
             'Basis',
             'Consumption (kWh)',
             'Cost (PHP)',
-            'Emissions (kg CO2e)',
             'Share of kWh (%)',
         ]);
         $write([
@@ -145,7 +144,6 @@ class ReportController extends BaseController
             $basis,
             $number((float) $report['totals']['total_kwh'], 4),
             $number((float) $report['totals']['total_cost'], 2),
-            $number((float) $report['totals']['total_co2'], 4),
             $report['totals']['total_kwh'] > 0 ? '100.00' : '0.00',
         ]);
 
@@ -158,7 +156,6 @@ class ReportController extends BaseController
                 $basis,
                 $number((float) $row['total_kwh'], 4),
                 $number((float) $row['total_cost'], 2),
-                $number((float) $row['total_co2'], 4),
                 $number((float) $row['share'], 2),
             ]);
         }
@@ -171,7 +168,6 @@ class ReportController extends BaseController
                 $basis,
                 $number((float) $row['total_kwh'], 4),
                 $number((float) $row['total_cost'], 2),
-                $number((float) $row['total_co2'], 4),
                 $number((float) $row['share'], 2),
             ]);
         }
@@ -267,7 +263,6 @@ class ReportController extends BaseController
                 'records' => 0,
                 'total_kwh' => $estimate['total_kwh'],
                 'total_cost' => $estimate['total_cost'],
-                'total_co2' => $estimate['total_co2'],
             ];
             $basis = $appliances > 0 ? 'estimated' : 'none';
             $campusRows = $this->groupEstimates($estimate['appliances'], 'campus_id', 'campus_name');
@@ -286,7 +281,6 @@ class ReportController extends BaseController
                 'campus_name' => (string) ($row['campus_name'] ?? ''),
                 'total_kwh' => $kwh,
                 'total_cost' => (float) $row['total_cost'],
-                'total_co2' => (float) $row['total_co2'],
                 'share' => $totalKwh > 0 ? ($kwh / $totalKwh) * 100 : 0.0,
             ];
         };
@@ -309,14 +303,14 @@ class ReportController extends BaseController
         $basisNote = match ($basis) {
             'recorded' => sprintf(
                 '%d immutable snapshot%s overlap this period. Every figure is the sum of what was filed for those days, '
-                    . 'priced at the rate and emission factor frozen into each snapshot; no estimate is added on top.%s',
+                    . 'priced at the rate frozen into each snapshot; no estimate is added on top.%s',
                 $recorded['records'],
                 $recorded['records'] === 1 ? '' : 's',
                 $openNote
             ),
             'estimated' => 'No snapshot falls inside these dates, so every figure is projected from the active appliance '
                 . 'inventory: each appliance accrues from the day it was added (or returned to service) through today or '
-                . 'the day it was retired, and each day is priced at the rate and emission factor in force on it.'
+                . 'the day it was retired, and each day is priced at the rate in force on it.'
                 . $openNote,
             default => 'No recorded snapshot and no active appliance falls inside this period. The zeros mean nothing was '
                 . 'filed or projected, not that no electricity was used.',
@@ -420,11 +414,9 @@ class ReportController extends BaseController
                 'campus_name' => (string) ($row['campus_name'] ?? ''),
                 'total_kwh' => 0.0,
                 'total_cost' => 0.0,
-                'total_co2' => 0.0,
             ];
             $grouped[$id]['total_kwh'] += (float) $row['total_kwh'];
             $grouped[$id]['total_cost'] += (float) $row['total_cost'];
-            $grouped[$id]['total_co2'] += (float) $row['total_co2'];
         }
 
         $grouped = array_values($grouped);

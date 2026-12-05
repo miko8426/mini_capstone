@@ -8,7 +8,7 @@ use DateInterval;
 use DateTimeImmutable;
 
 /**
- * Official electricity / cost / carbon calculation engine.
+ * Official electricity / cost calculation engine.
  *
  * Daily consumption formula:
  *   (quantity x wattage x daily operating hours) / 1000
@@ -52,11 +52,6 @@ class CalculationService
         return round($kwh * $ratePerKwh, 2);
     }
 
-    public static function emissions(float $kwh, float $factorPerKwh): float
-    {
-        return round($kwh * $factorPerKwh, 4);
-    }
-
     /**
      * Validate calculation inputs. Returns a list of human-readable errors.
      *
@@ -86,7 +81,7 @@ class CalculationService
      * Compute a full result set for one appliance.
      *
      * @return array{daily_kwh: float, weekly_kwh: float, total_kwh: float, days: int,
-     *               cost: float, co2_kg: float}
+     *               cost: float}
      */
     public static function calculate(
         int|float $quantity,
@@ -94,8 +89,7 @@ class CalculationService
         int|float $hours,
         string $start,
         string $end,
-        float $ratePerKwh,
-        float $emissionFactor
+        float $ratePerKwh
     ): array {
         $days = self::daysInPeriod($start, $end);
         $daily = self::dailyKwh($quantity, $wattage, $hours);
@@ -107,7 +101,6 @@ class CalculationService
             'total_kwh' => round($total, 4),
             'days' => $days,
             'cost' => self::cost($total, $ratePerKwh),
-            'co2_kg' => self::emissions($total, $emissionFactor),
         ];
     }
 

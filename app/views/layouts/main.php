@@ -1,11 +1,24 @@
 <?php
+use App\Helpers\Auth;
 use App\Helpers\Session;
 use App\Helpers\View;
+use App\Models\UsagePause;
 
 $pageTitle = $pageTitle ?? 'Dashboard';
 $active = $active ?? '';
 $userRole = (string) Session::get('user_role', '');
 $userName = (string) Session::get('user_name', '');
+
+// A running brownout pause is shown on every page, not just the dashboard:
+// the figures on any screen exclude that time and users need a way back.
+$pauseBanner = null;
+if (Session::get('user_id') !== null) {
+    try {
+        $pauseBanner = (new UsagePause())->active();
+    } catch (\Throwable $e) {
+        $pauseBanner = null;
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -14,9 +27,9 @@ $userName = (string) Session::get('user_name', '');
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= View::e($pageTitle) ?> | Eco Metrics</title>
     <link rel="icon" type="image/jpeg" href="/assets/img/chmsu-logo.jpg">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css">
+    <link href="/assets/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.css">
+    <link rel="stylesheet" href="/assets/vendor/datatables/dataTables.bootstrap5.min.css">
     <style>
         :root { --forest-green: #2d5a27; --emerald-green: #50c878; --light-gray: #f4f6f4; }
         body { background: var(--light-gray); }
@@ -102,18 +115,35 @@ $userName = (string) Session::get('user_name', '');
         </nav>
 
         <main class="p-3 p-lg-4">
+            <?php if ($pauseBanner !== null): ?>
+                <div class="alert alert-warning border-warning d-flex flex-wrap align-items-center gap-2">
+                    <i class="bi bi-pause-circle-fill fs-5"></i>
+                    <div class="flex-grow-1">
+                        <strong>Usage paused for a brownout.</strong>
+                        Every appliance stopped accruing at <?= View::e(UsagePause::formatMoment((string) $pauseBanner['started_at'])) ?>
+                        (<?= View::e(UsagePause::duration((string) $pauseBanner['started_at'])) ?> ago).
+                        The estimates exclude that time until usage is resumed.
+                    </div>
+                    <?php if (Auth::canManage()): ?>
+                        <form method="post" action="/usage/resume" class="m-0">
+                            <input type="hidden" name="csrf_token" value="<?= View::e(Session::generateCsrfToken()) ?>">
+                            <button class="btn btn-sm btn-warning fw-semibold"><i class="bi bi-play-fill me-1"></i>Resume usage</button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
             <?php require __DIR__ . '/../partials/flash.php'; ?>
             <?= $content ?? '' ?>
         </main>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
-<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
-<script src="https://cdn.datatables.net/1.13.8/js/dataTables.bootstrap5.min.js"></script>
+<script src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+<script src="/assets/vendor/sweetalert2/sweetalert2.all.min.js"></script>
+<script src="/assets/vendor/chart.js/chart.umd.min.js"></script>
+<script src="/assets/vendor/jquery/jquery.min.js"></script>
+<script src="/assets/vendor/datatables/jquery.dataTables.min.js"></script>
+<script src="/assets/vendor/datatables/dataTables.bootstrap5.min.js"></script>
 <script>
     // DataTables is opt-in per table to preserve server-side pagination elsewhere.
     document.querySelectorAll('table.js-datatable').forEach((table) => {

@@ -18,7 +18,7 @@ require_once __DIR__ . '/../vendor/autoload.php';
 
 use App\Models\Appliance;
 use App\Models\ElectricityRate;
-use App\Models\EmissionFactor;
+use App\Models\UsagePause;
 use App\Services\ApplianceEstimateService;
 
 $failures = 0;
@@ -70,19 +70,14 @@ CREATE TABLE offices (
     name TEXT NOT NULL,
     floor_level INTEGER DEFAULT 1
 );
-CREATE TABLE appliance_categories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE appliances (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    category_id INTEGER NOT NULL,
     office_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     brand_model TEXT NULL,
+    serial_number TEXT NULL,
+    year_purchased INTEGER NULL,
+    remarks TEXT NULL,
     voltage DECIMAL(8,2) NOT NULL DEFAULT 220,
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
@@ -100,19 +95,20 @@ CREATE TABLE electricity_rates (
     rate_per_kwh DECIMAL(10,4) NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1
 );
-CREATE TABLE emission_factors (
+CREATE TABLE usage_pauses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    effective_date DATE NOT NULL,
-    kg_co2_per_kwh DECIMAL(10,6) NOT NULL,
-    is_active INTEGER NOT NULL DEFAULT 1
+    started_at DATETIME NOT NULL,
+    ended_at DATETIME NULL,
+    started_by INTEGER NULL,
+    ended_by INTEGER NULL,
+    note TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 SQL);
 
 $pdo->exec("INSERT INTO campuses (id, name, code) VALUES (1, 'Main Campus', 'MC')");
 $pdo->exec("INSERT INTO offices (id, campus_id, room_number, name) VALUES (1, 1, 'SH-101', 'EE Lab')");
-$pdo->exec("INSERT INTO appliance_categories (id, name) VALUES (1, 'Equipment')");
 $pdo->exec("INSERT INTO electricity_rates (effective_date, rate_per_kwh, is_active) VALUES ('2026-01-01', 10.0000, 1)");
-$pdo->exec("INSERT INTO emission_factors (effective_date, kg_co2_per_kwh, is_active) VALUES ('2026-01-01', 0.500000, 1)");
 
 /**
  * Every fixture appliance runs on 10 hours and one unit, so wattage / 100
@@ -134,9 +130,9 @@ $addAppliance = static function (string $name, int $wattage, array $overrides = 
 
     $stmt = $pdo->prepare(
         'INSERT INTO appliances
-            (category_id, office_id, name, wattage, quantity, daily_operating_hours,
+            (office_id, name, wattage, quantity, daily_operating_hours,
              status, archived_at, status_changed_on, created_at)
-         VALUES (1, 1, ?, ?, ?, ?, ?, ?, ?, ?)'
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     $stmt->execute([
         $data['name'],
@@ -163,7 +159,7 @@ $addAppliance('Archived Dispenser', 200, ['archived_at' => '2026-10-20 10:00:00'
 $service = new ApplianceEstimateService(
     new Appliance($pdo),
     new ElectricityRate($pdo),
-    new EmissionFactor($pdo)
+    new UsagePause($pdo)
 );
 
 echo "Open month is clamped to today\n";
@@ -173,21 +169,20 @@ check('window starts on the 1st when no dates are given', $november['period_star
 check('window ends today, not the end of the month', $november['period_end'] === '2026-11-26');
 check('completed days count whole, today counts half at noon', closeTo($november['total_kwh'], 305.5));
 check('cost uses the rate in force', closeTo($november['total_cost'], 3055.0, 0.01));
-check('emissions use the factor in force', closeTo($november['total_co2'], 152.75));
 check('three appliances are projected', count($november['appliances']) === 3);
 
 $splitAc = applianceRow($november, 'Split AC') ?? [];
 check('25 whole days plus half of today', closeTo((float) ($splitAc['total_kwh'] ?? 0), 255.0));
-check('accrual runs from the start of the month', ($splitAc['active_from'] ?? '') === '2026-11-01');
-check('accrual runs to today', ($splitAc['active_to'] ?? '') === '2026-11-26');
+check('accrual runs from the start of the month', ($splitAc['accrual_from'] ?? '') === '2026-11-01');
+check('accrual runs to today', ($splitAc['accrual_to'] ?? '') === '2026-11-26');
 
 $retired = applianceRow($november, 'Retired PC') ?? [];
-check('retired appliance stops on its retirement day', ($retired['active_to'] ?? '') === '2026-11-10');
+check('retired appliance stops on its retirement day', ($retired['accrual_to'] ?? '') === '2026-11-10');
 check('retirement day itself is included', closeTo((float) ($retired['total_kwh'] ?? 0), 50.0));
 
 echo "\nAppliance added today\n";
 $newLamp = applianceRow($november, 'New Lamp') ?? [];
-check('accrual starts today, not on the 1st', ($newLamp['active_from'] ?? '') === '2026-11-26');
+check('accrual starts today, not on the 1st', ($newLamp['accrual_from'] ?? '') === '2026-11-26');
 check('only the elapsed part of today counts', closeTo((float) ($newLamp['total_kwh'] ?? 0), 0.5));
 check('an appliance added in the future is not in the window', applianceRow($november, 'Archived Dispenser') === null);
 
@@ -292,8 +287,7 @@ check(
     'per-second rate covers only appliances active today',
     closeTo((float) $live['kwh_per_second'], round(11 / 86400, 8), 1e-9)
 );
-check('cost and carbon rates follow the same daily figure', closeTo((float) $live['cost_per_second'], round((11 / 86400) * 10, 8), 1e-9)
-    && closeTo((float) $live['co2_per_second'], round((11 / 86400) * 0.5, 8), 1e-9));
+check('the per-second cost follows the same daily figure', closeTo((float) $live['cost_per_second'], round((11 / 86400) * 10, 8), 1e-9));
 check('server time is epoch milliseconds', (int) $live['server_time'] === (int) ((new DateTimeImmutable($asOf))->getTimestamp() * 1000));
 check('skipped appliances reach the page', count($live['skipped']) === 1);
 

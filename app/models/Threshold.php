@@ -9,6 +9,7 @@ use PDO;
 class Threshold
 {
     public const SCOPE_TYPES = ['campus', 'office', 'appliance'];
+    public const MODES = ['manual', 'automatic'];
 
     private PDO $pdo;
 
@@ -72,24 +73,51 @@ class Threshold
         return (int) $stmt->fetchColumn() > 0;
     }
 
-    public function create(string $scopeType, int $scopeId, float $limit, float $alertPercentage): int
+    public function findByScope(string $scopeType, int $scopeId): ?array
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO consumption_thresholds (scope_type, scope_id, monthly_kwh_limit, alert_percentage)
-             VALUES (?, ?, ?, ?)'
+            'SELECT * FROM consumption_thresholds WHERE scope_type = ? AND scope_id = ? LIMIT 1'
         );
-        $stmt->execute([$scopeType, $scopeId, $limit, $alertPercentage]);
+        $stmt->execute([$scopeType, $scopeId]);
+        $row = $stmt->fetch();
+
+        return $row === false ? null : $row;
+    }
+
+    public function create(
+        string $scopeType,
+        int $scopeId,
+        float $limit,
+        float $alertPercentage,
+        string $mode = 'manual',
+        float $tolerancePercentage = 10.0
+    ): int {
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO consumption_thresholds
+                (scope_type, scope_id, mode, monthly_kwh_limit, alert_percentage, tolerance_percentage)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$scopeType, $scopeId, $mode, $limit, $alertPercentage, $tolerancePercentage]);
 
         return (int) $this->pdo->lastInsertId();
     }
 
-    public function update(int $id, string $scopeType, int $scopeId, float $limit, float $alertPercentage): bool
-    {
+    public function update(
+        int $id,
+        string $scopeType,
+        int $scopeId,
+        float $limit,
+        float $alertPercentage,
+        string $mode = 'manual',
+        float $tolerancePercentage = 10.0
+    ): bool {
         $stmt = $this->pdo->prepare(
-            'UPDATE consumption_thresholds SET scope_type = ?, scope_id = ?, monthly_kwh_limit = ?, alert_percentage = ?
+            'UPDATE consumption_thresholds
+             SET scope_type = ?, scope_id = ?, mode = ?, monthly_kwh_limit = ?, alert_percentage = ?,
+                 tolerance_percentage = ?
              WHERE id = ?'
         );
-        $stmt->execute([$scopeType, $scopeId, $limit, $alertPercentage, $id]);
+        $stmt->execute([$scopeType, $scopeId, $mode, $limit, $alertPercentage, $tolerancePercentage, $id]);
 
         return $stmt->rowCount() > 0;
     }

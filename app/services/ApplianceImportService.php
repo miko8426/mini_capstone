@@ -6,11 +6,11 @@ namespace App\Services;
 
 use App\Helpers\Auth;
 use App\Models\Appliance;
-use App\Models\ApplianceCategory;
 use App\Models\Database;
 use App\Models\Organization;
 use DOMDocument;
 use DOMXPath;
+use PDO;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -28,57 +28,64 @@ class ApplianceImportService
 
     /** Canonical column => heading shown in templates and documentation. */
     public const COLUMNS = [
+        'equipment_type' => 'Office Equipment Type',
         'name' => 'Appliance Name',
         'brand_model' => 'Brand / Model',
+        'serial_number' => 'Serial Number',
         'campus' => 'Campus',
-        'office' => 'Office',
-        'category' => 'Category',
+        'office' => 'Office / Assigned Location',
         'quantity' => 'Quantity',
         'voltage' => 'Voltage (V)',
         'wattage' => 'Wattage (W)',
         'daily_operating_hours' => 'Daily Hours',
+        'days_per_month' => 'Days per Month',
+        'year_purchased' => 'Year Purchase',
         'usage_frequency' => 'Frequency',
         'status' => 'Status',
+        'remarks' => 'Remarks',
+        'consumption_per_day' => 'Consumption per Day (kWh)',
+        'total_consumption' => 'Total Consumption (kWh)',
     ];
 
     public const REQUIRED_COLUMNS = [
-        'name',
-        'campus',
-        'office',
-        'category',
         'quantity',
-        'voltage',
         'wattage',
         'daily_operating_hours',
     ];
 
     /** Accepted heading aliases, already normalized. */
     private const ALIASES = [
+        'equipment_type' => ['office equipment type', 'equipment type', 'appliance type', 'equipment'],
         'name' => ['name', 'appliance', 'appliance name', 'item', 'item name'],
         'brand_model' => ['brand', 'brand model', 'model', 'brand or model'],
+        'serial_number' => ['serial number', 'serial no', 'serial', 'serial no.', 'serial #'],
         'campus' => ['campus', 'campus name'],
-        'office' => ['office', 'office name', 'department'],
-        'category' => ['category', 'appliance category', 'category name', 'type'],
+        'office' => ['office', 'office name', 'department', 'assigned location', 'location', 'office assigned location'],
         'quantity' => ['quantity', 'qty', 'units', 'unit count', 'count'],
         'voltage' => ['voltage', 'voltage v', 'volts'],
-        'wattage' => ['wattage', 'wattage w', 'watts', 'power', 'power w'],
-        'daily_operating_hours' => ['daily hours', 'hours', 'hours per day', 'daily operating hours', 'operating hours', 'hrs per day'],
+        'wattage' => ['wattage', 'wattage w', 'watts', 'rating watts', 'rating', 'rating w', 'power', 'power w'],
+        'daily_operating_hours' => ['daily hours', 'hours', 'hours per day', 'daily operating hours', 'operating hours', 'operation hours per day', 'hrs per day'],
+        'days_per_month' => ['days per month', 'days month', 'monthly days', 'days used', 'days'],
+        'year_purchased' => ['year purchase', 'year purchased', 'purchase year'],
         'usage_frequency' => ['usage frequency', 'frequency'],
-        'status' => ['status', 'condition'],
+        'status' => ['status', 'condition', 'operational status'],
+        'remarks' => ['remarks', 'remark', 'notes', 'note'],
+        'consumption_per_day' => ['consumption per day kwh', 'consumption per day', 'daily consumption kwh', 'daily consumption'],
+        'total_consumption' => ['total consumption kwh', 'total consumption'],
     ];
 
     private Appliance $appliances;
-    private ApplianceCategory $categories;
     private Organization $organization;
+    private PDO $pdo;
 
     public function __construct(
         ?Appliance $appliances = null,
-        ?ApplianceCategory $categories = null,
-        ?Organization $organization = null
+        ?Organization $organization = null,
+        ?PDO $pdo = null
     ) {
-        $this->appliances = $appliances ?? new Appliance();
-        $this->categories = $categories ?? new ApplianceCategory();
-        $this->organization = $organization ?? new Organization();
+        $this->pdo = $pdo ?? Database::getInstance()->getConnection();
+        $this->appliances = $appliances ?? new Appliance($this->pdo);
+        $this->organization = $organization ?? new Organization($this->pdo);
     }
 
     /**
@@ -106,9 +113,13 @@ class ApplianceImportService
     /**
      * Validate parsed rows against the inventory rules and the user's campus scope.
      *
+     * A row without a serial number that repeats one already seen is another
+     * unit of the same appliance, so its quantity joins that row instead of
+     * being skipped or stored as a second appliance.
+     *
      * @param array<int, array{line: int, values: array<string, string>}> $rows
      * @param array<string, int>|null $scope Empty array means unrestricted (administrator).
-     * @return array{rows: array<int, array<string, mixed>>, valid: int, invalid: int}
+     * @return array{rows: array<int, array<string, mixed>>, valid: int, invalid: int, merged: int}
      */
     public function validate(array $rows, ?array $scope = null): array
     {
@@ -118,63 +129,188 @@ class ApplianceImportService
         $validated = [];
         $valid = 0;
         $invalid = 0;
+        $merged = 0;
 
         foreach ($rows as $row) {
             [$data, $errors] = $this->validateRow($row['values'], $lookups, $seen);
 
-            if ($errors === []) {
-                $valid++;
-                $seen[$data['_key']] = true;
-                unset($data['_key']);
-            } else {
+            if ($errors !== []) {
                 $invalid++;
+                $validated[] = [
+                    'line' => $row['line'],
+                    'values' => $row['values'],
+                    'data' => null,
+                    'existing' => false,
+                    'merged_rows' => 0,
+                    'errors' => $errors,
+                ];
+                continue;
             }
 
+            $key = (string) $data['_key'];
+            unset($data['_key']);
+
+            if (isset($seen[$key])) {
+                // validateRow() only lets a repeated row through when it has no
+                // serial number, which makes it another unit of the appliance
+                // the first row describes.
+                $target = $seen[$key];
+                $validated[$target]['data']['quantity'] = (int) $validated[$target]['data']['quantity']
+                    + (int) $data['quantity'];
+                $validated[$target]['merged_rows'] = (int) $validated[$target]['merged_rows'] + 1;
+                $merged++;
+                $validated[] = [
+                    'line' => $row['line'],
+                    'values' => $row['values'],
+                    'data' => null,
+                    'existing' => false,
+                    'merged_rows' => 0,
+                    'merged_into' => $validated[$target]['line'],
+                    'errors' => [],
+                ];
+                continue;
+            }
+
+            $valid++;
+            $seen[$key] = count($validated);
             $validated[] = [
                 'line' => $row['line'],
                 'values' => $row['values'],
-                'data' => $errors === [] ? $data : null,
-                'errors' => $errors,
+                'data' => $data,
+                'existing' => (int) ($data['_existing_id'] ?? 0) > 0,
+                'merged_rows' => 0,
+                'errors' => [],
             ];
         }
 
-        return ['rows' => $validated, 'valid' => $valid, 'invalid' => $invalid];
+        return ['rows' => $validated, 'valid' => $valid, 'invalid' => $invalid, 'merged' => $merged];
     }
 
     /**
-     * Insert previously validated rows inside a single transaction.
+     * Save previously validated rows inside a single transaction.
+     *
+     * A row whose description already exists for its office updates that
+     * appliance instead of adding a second one, and every saved appliance gets
+     * its usage recorded for each selected month (replacing any record that
+     * month already holds).
      *
      * @param array<int, array<string, mixed>> $rows Rows as returned by validate().
-     * @return array{inserted: int, errors: array<int, string>}
+     * @param string|array<int, string>|null $months Month key or keys, or null to save the appliances only.
+     * @return array{inserted: int, updated: int, months: int, warnings: array<int, string>, errors: array<int, string>}
      */
-    public function persist(array $rows): array
+    public function persist(array $rows, string|array|null $months = null, ?int $userId = null, string $source = ''): array
     {
-        $pdo = Database::getInstance()->getConnection();
+        $selected = [];
+        foreach (is_array($months) ? $months : [$months] as $month) {
+            $month = trim((string) $month);
+            if ($month === '') {
+                continue;
+            }
+            if (UsageImportService::monthRange($month) === null) {
+                return [
+                    'inserted' => 0, 'updated' => 0, 'months' => 0, 'warnings' => [],
+                    'errors' => ['Select a valid month for this file.'],
+                ];
+            }
+            $selected[$month] = true;
+        }
+        $selected = array_keys($selected);
+        sort($selected);
+
+        $pdo = $this->pdo;
         $appliance = new Appliance($pdo);
+        $usage = new UsageImportService($pdo);
         $inserted = 0;
+        $updated = 0;
+        $records = 0;
+        $warnings = [];
+        $skipped = [];
 
         try {
             $pdo->beginTransaction();
+
             foreach ($rows as $row) {
                 if (!isset($row['data']) || !is_array($row['data'])) {
                     continue;
                 }
-                $appliance->create($row['data']);
-                $inserted++;
+
+                $data = $row['data'];
+                $existingId = (int) ($data['_existing_id'] ?? 0);
+
+                if ($existingId > 0) {
+                    $appliance->update($existingId, $data);
+                    $id = $existingId;
+                    $updated++;
+                } else {
+                    $id = $appliance->create($data);
+                    $inserted++;
+                }
+
+                if ($selected === []) {
+                    continue;
+                }
+
+                $payload = $usage->applianceData($id, (float) $data['daily_operating_hours'], 7.0);
+                if ($payload === null) {
+                    continue;
+                }
+
+                $days = isset($data['days_per_month']) && $data['days_per_month'] !== null
+                    ? (float) $data['days_per_month']
+                    : null;
+
+                // The sheet's figures describe each month in the range, so the
+                // appliance gets one record per month, at that month's rate.
+                foreach ($selected as $month) {
+                    if ($usage->saveMonth($payload, $month, $userId, $source, $days) === 'skipped') {
+                        $skipped[$month] = true;
+                    } else {
+                        $records++;
+                    }
+                }
             }
+
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
 
-            return ['inserted' => 0, 'errors' => ['The import was rolled back: ' . $e->getMessage()]];
+            return [
+                'inserted' => 0, 'updated' => 0, 'months' => 0, 'warnings' => [],
+                'errors' => ['The import was rolled back: ' . $e->getMessage()],
+            ];
         }
 
-        return ['inserted' => $inserted, 'errors' => []];
+        if ($skipped !== []) {
+            $names = array_map(
+                static fn (string $key): string => date('F Y', (int) strtotime($key . '-01')),
+                array_keys($skipped)
+            );
+            $warnings[] = sprintf(
+                'No active electricity rate covers %s, so its usage was not recorded.',
+                implode(', ', $names)
+            );
+        }
+
+        return [
+            'inserted' => $inserted,
+            'updated' => $updated,
+            'months' => $records,
+            'warnings' => array_values(array_unique($warnings)),
+            'errors' => [],
+        ];
     }
 
-    public function templateCsv(): string
+    /**
+     * The download template: the expected headings plus two example rows, one
+     * running and one parked, so the required format is visible. The examples
+     * are meant to be replaced or deleted before the file is imported.
+     *
+     * @param string $officeName Office the examples use, or '' for a placeholder.
+     * @param string $campusName Optional campus name for the examples.
+     */
+    public function templateCsv(string $officeName = '', string $campusName = ''): string
     {
         $handle = fopen('php://temp', 'r+');
         if ($handle === false) {
@@ -182,12 +318,67 @@ class ApplianceImportService
         }
 
         fputcsv($handle, array_values(self::COLUMNS));
+        foreach ($this->templateExamples($officeName, $campusName) as $example) {
+            fputcsv($handle, array_values($example));
+        }
         rewind($handle);
         $csv = (string) stream_get_contents($handle);
         fclose($handle);
 
         // UTF-8 BOM so Excel opens the template with the correct encoding.
         return "\xEF\xBB\xBF" . $csv;
+    }
+
+    /**
+     * Sample rows in COLUMNS order. The kWh figures follow the same formula the
+     * import checks, so the examples pass validation once their office exists.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function templateExamples(string $officeName, string $campusName): array
+    {
+        $office = $officeName !== '' ? $officeName : 'Your Office';
+
+        return [
+            [
+                'equipment_type' => '',
+                'name' => 'Example Running Unit',
+                'brand_model' => 'Example Model',
+                'serial_number' => 'EXAMPLE-001',
+                'campus' => $campusName,
+                'office' => $office,
+                'quantity' => '1',
+                'voltage' => '220',
+                'wattage' => '1500',
+                'daily_operating_hours' => '8',
+                'days_per_month' => '22',
+                'year_purchased' => '2024',
+                'usage_frequency' => 'daily',
+                'status' => 'Operational',
+                'remarks' => 'Example row: replace or delete',
+                'consumption_per_day' => '12',
+                'total_consumption' => '264',
+            ],
+            [
+                'equipment_type' => '',
+                'name' => 'Example Parked Unit',
+                'brand_model' => 'Example Model',
+                'serial_number' => '',
+                'campus' => $campusName,
+                'office' => $office,
+                'quantity' => '2',
+                'voltage' => '220',
+                'wattage' => '20',
+                'daily_operating_hours' => 'N/A',
+                'days_per_month' => 'N/A',
+                'year_purchased' => '2023',
+                'usage_frequency' => 'daily',
+                'status' => 'Non-Operational',
+                'remarks' => 'Example row for a unit that is not running',
+                'consumption_per_day' => 'N/A',
+                'total_consumption' => 'N/A',
+            ],
+        ];
     }
 
     /**
@@ -412,8 +603,14 @@ class ApplianceImportService
             }
 
             if ($header === null) {
-                [$header, $missing] = $this->mapHeaders($cells);
+                [$candidate, $missing, $recognised] = $this->mapHeaders($cells);
                 if ($missing !== []) {
+                    // Spreadsheets exported from Excel often carry a title row
+                    // ("MONTH OF : JANUARY 2026") above the real headings, so
+                    // keep looking for the header row instead of failing early.
+                    if ($recognised < 2 && $index < 8) {
+                        continue;
+                    }
                     $labels = array_map(static fn (string $key): string => self::COLUMNS[$key], $missing);
 
                     return [
@@ -421,6 +618,7 @@ class ApplianceImportService
                         'errors' => ['The file is missing required column(s): ' . implode(', ', $labels) . '. Download the template to see the expected headings.'],
                     ];
                 }
+                $header = $candidate;
                 $headerLine = $index + 1;
                 continue;
             }
@@ -461,7 +659,7 @@ class ApplianceImportService
      * Map header cells to canonical column names.
      *
      * @param array<int, string> $cells
-     * @return array{0: array<int, string|null>, 1: array<int, string>}
+     * @return array{0: array<int, string|null>, 1: array<int, string>, 2: int}
      */
     private function mapHeaders(array $cells): array
     {
@@ -476,6 +674,16 @@ class ApplianceImportService
                         break;
                     }
                 }
+                // "TOTAL CONSUMPTION JANUARY (kWh)" ends the sheet and carries
+                // the month name, so the heading is matched by its prefix.
+                if ($column === null && str_starts_with($normalized, 'total consumption')) {
+                    $column = 'total_consumption';
+                }
+                // The sheet's status heading spells out its values:
+                // "STATUS (Operational/ Non-Operational)".
+                if ($column === null && str_starts_with($normalized, 'status')) {
+                    $column = 'status';
+                }
             }
             // Ignore duplicated headings instead of overwriting a column.
             if ($column !== null && in_array($column, $map, true)) {
@@ -484,12 +692,21 @@ class ApplianceImportService
             $map[$index] = $column;
         }
 
+        $recognised = count(array_filter($map, static fn (?string $column): bool => $column !== null));
         $missing = array_values(array_filter(
             self::REQUIRED_COLUMNS,
             static fn (string $key): bool => !in_array($key, $map, true)
         ));
 
-        return [$map, $missing];
+        // A row needs a description; the sheet's Brand/Model or Equipment Type
+        // heading satisfies it just like the template's Appliance Name.
+        if (!in_array('name', $map, true)
+            && !in_array('brand_model', $map, true)
+            && !in_array('equipment_type', $map, true)) {
+            $missing[] = 'name';
+        }
+
+        return [$map, $missing, $recognised];
     }
 
     private function detectDelimiter(string $line): string
@@ -515,24 +732,65 @@ class ApplianceImportService
         $errors = [];
         $value = static fn (string $key): string => trim((string) ($values[$key] ?? ''));
 
+        $equipmentType = $value('equipment_type');
+        $brand = $value('brand_model');
         $name = $value('name');
         if ($name === '') {
-            $errors[] = 'Appliance name is required.';
+            $name = $brand !== '' ? $brand : $equipmentType;
+        }
+
+        if ($name === '') {
+            $errors[] = 'Appliance name is required. Fill in Brand/Model or Office Equipment Type.';
         } elseif (mb_strlen($name) > 100) {
             $errors[] = 'Appliance name must not exceed 100 characters.';
         }
 
-        $brand = $value('brand_model');
         if (mb_strlen($brand) > 100) {
             $errors[] = 'Brand / model must not exceed 100 characters.';
         }
 
-        // Campus
+        // Unit details the sheet records next to every item. They are checked
+        // here so a malformed file is caught before anything is stored.
+        $serial = $value('serial_number');
+        if (mb_strlen($serial) > 100) {
+            $errors[] = 'Serial number must not exceed 100 characters.';
+        }
+
+        $remarks = $value('remarks');
+        if (mb_strlen($remarks) > 255) {
+            $errors[] = 'Remarks must not exceed 255 characters.';
+        }
+
+        $yearRaw = $value('year_purchased');
+        $yearPurchased = $yearRaw === '' ? null : $this->intValue($yearRaw);
+        if ($yearRaw !== '' && ($yearPurchased === null || $yearPurchased < 1900 || $yearPurchased > (int) date('Y') + 1)) {
+            $errors[] = sprintf('Year Purchase "%s" must be a year between 1900 and %d.', $yearRaw, (int) date('Y') + 1);
+        }
+
+        // Status decides whether a blank hours/days cell means "not running".
+        $statusRaw = $value('status');
+        $statusToken = $this->token($statusRaw);
+        if ($statusToken === '' || $statusToken === 'operational') {
+            $status = 'active';
+        } elseif (in_array($statusToken, ['non_operational', 'nonoperational', 'not_operational', 'inoperative'], true)) {
+            $status = 'under_maintenance';
+        } elseif (in_array($statusToken, Appliance::STATUSES, true)) {
+            $status = $statusToken;
+        } else {
+            $status = 'active';
+            $errors[] = sprintf(
+                'Status "%s" is not valid. Use Operational, Non-Operational, or one of: %s.',
+                $statusRaw,
+                implode(', ', Appliance::STATUSES)
+            );
+        }
+        $notRunning = $status !== 'active';
+
+        // Campus, then office. Both have to be registered already: a row is
+        // refused rather than filed under some other office.
         $campusId = 0;
         $campusName = $value('campus');
-        if ($campusName === '') {
-            $errors[] = 'Campus is required.';
-        } else {
+        if ($campusName !== '') {
             $campusId = (int) ($lookups['campuses'][$this->norm($campusName)] ?? 0);
             if ($campusId === 0) {
                 $errors[] = sprintf(
@@ -543,12 +801,10 @@ class ApplianceImportService
             }
         }
 
-        // Office
         $office = null;
+        $locationMatched = false;
         $officeName = $value('office');
-        if ($officeName === '') {
-            $errors[] = 'Office is required.';
-        } else {
+        if ($officeName !== '') {
             $matches = $lookups['offices'][$this->norm($officeName)] ?? [];
             if ($campusId > 0) {
                 $matches = array_values(array_filter(
@@ -557,37 +813,29 @@ class ApplianceImportService
                 ));
             }
 
-            if ($matches === []) {
-                $errors[] = sprintf(
-                    'Office "%s" was not found%s. Available: %s.',
-                    $officeName,
-                    $campusId > 0 ? ' in the selected campus' : '',
-                    $lookups['office_names'] === [] ? 'none' : implode(', ', $lookups['office_names'])
-                );
-            } elseif (count($matches) > 1) {
+            if (count($matches) > 1) {
                 $errors[] = sprintf('Office "%s" exists in more than one campus. Fill in the Campus column to pick one.', $officeName);
-            } else {
+            } elseif (count($matches) === 1) {
                 $office = $matches[0];
+                $locationMatched = true;
             }
         }
 
-        // Category
-        $categoryId = 0;
-        $categoryName = $value('category');
-        if ($categoryName === '') {
-            $errors[] = 'Category is required.';
-        } else {
-            $categoryId = (int) ($lookups['categories'][$this->norm($categoryName)] ?? 0);
-            if ($categoryId === 0) {
-                $errors[] = sprintf(
-                    'Category "%s" does not exist. Add it on the Appliance Categories page first. Available: %s.',
-                    $categoryName,
-                    $lookups['category_names'] === [] ? 'none' : implode(', ', $lookups['category_names'])
-                );
-            }
+        if ($office === null) {
+            $reason = $officeName === ''
+                ? 'Office is required.'
+                : sprintf('Office "%s" was not found%s.', $officeName, $campusId > 0 ? ' in the selected campus' : '');
+            $errors[] = sprintf(
+                '%s Fill in a registered Assigned Location or add the office first. Available: %s.',
+                $reason,
+                $lookups['office_names'] === [] ? 'none' : implode(', ', $lookups['office_names'])
+            );
+        }
+        if ($office !== null) {
+            $campusId = (int) $office['campus_id'];
         }
 
-        // Numbers
+        // Numbers. "65W", "N/A" and blank cells all appear in real sheets.
         $quantity = $this->intValue($value('quantity'));
         if ($quantity === null) {
             $errors[] = 'Quantity must be a whole number.';
@@ -595,25 +843,82 @@ class ApplianceImportService
             $errors[] = 'Quantity must be between 1 and 100,000.';
         }
 
-        $voltage = $this->floatValue($value('voltage'));
-        if ($voltage === null) {
-            $errors[] = 'Voltage must be a number.';
-        } elseif ($voltage <= 0 || $voltage > 1000) {
+        $voltageRaw = $value('voltage');
+        $voltage = $voltageRaw === '' ? 220.0 : $this->floatValue($voltageRaw);
+        if ($voltage === null || $voltage <= 0 || $voltage > 1000) {
             $errors[] = 'Voltage must be between 1 and 1000 volts.';
+            $voltage = 220.0;
         }
 
-        $wattage = $this->floatValue($value('wattage'));
+        $wattageRaw = $value('wattage');
+        $wattage = $this->measuredValue($wattageRaw);
         if ($wattage === null) {
-            $errors[] = 'Wattage must be a number.';
+            $errors[] = 'Watts must be a number (for example 65 or 65W).';
         } elseif ($wattage <= 0 || $wattage > 1000000) {
-            $errors[] = 'Wattage must be greater than 0.';
+            $errors[] = 'Watts must be greater than 0.';
         }
 
-        $hours = $this->floatValue($value('daily_operating_hours'));
-        if ($hours === null) {
-            $errors[] = 'Daily operating hours must be a number.';
-        } elseif ($hours < 0 || $hours > 24) {
-            $errors[] = 'Daily operating hours must be between 0 and 24.';
+        $hoursRaw = $value('daily_operating_hours');
+        $hours = $hoursRaw === '' ? ($notRunning ? 0.0 : null) : $this->measuredValue($hoursRaw);
+        if ($hoursRaw !== '' && $hours === null) {
+            if ($notRunning) {
+                $hours = 0.0;
+            } else {
+                $errors[] = sprintf('Hours per day "%s" is not a number. Use 0-24.', $hoursRaw);
+            }
+        } elseif ($hoursRaw === '' && !$notRunning) {
+            $errors[] = 'Hours per day is required.';
+        }
+        if ($hours !== null && ($hours < 0 || $hours > 24)) {
+            $errors[] = 'Hours per day must be between 0 and 24.';
+        }
+
+        $daysRaw = $value('days_per_month');
+        $days = $daysRaw === '' ? null : $this->measuredValue($daysRaw);
+        if ($daysRaw !== '' && $days === null) {
+            if ($notRunning) {
+                $days = 0.0;
+            } else {
+                $errors[] = sprintf('Days per month "%s" is not a number. Use 0-31.', $daysRaw);
+            }
+        }
+        if ($days !== null && ($days < 0 || $days > 31)) {
+            $errors[] = 'Days per month must be between 0 and 31.';
+        }
+
+        // The sheet carries its own kWh columns; check them against the same
+        // formula the system stores so a wrong row is caught at import time.
+        $consumptionRaw = $value('consumption_per_day');
+        $consumption = $consumptionRaw === '' ? null : $this->measuredValue($consumptionRaw);
+        // A unit that is not running has no figure to check: the sheet writes
+        // N/A there, just as it does for its hours and days.
+        if ($consumptionRaw !== '' && $consumption === null && !$notRunning) {
+            $errors[] = sprintf('Consumption per Day "%s" is not a number.', $consumptionRaw);
+        }
+
+        $expectedDaily = null;
+        if ($quantity !== null && $wattage !== null && $hours !== null) {
+            $expectedDaily = CalculationService::dailyKwh($quantity, $wattage, $hours);
+        }
+        if ($expectedDaily !== null && $consumption !== null && abs($expectedDaily - $consumption) > 0.01) {
+            $errors[] = sprintf(
+                'Consumption per Day %s kWh does not match quantity x watts x hours (%.3f kWh).',
+                $consumptionRaw,
+                $expectedDaily
+            );
+        }
+
+        $totalRaw = $value('total_consumption');
+        $total = $totalRaw === '' ? null : $this->measuredValue($totalRaw);
+        if ($totalRaw !== '' && $total === null && !$notRunning) {
+            $errors[] = sprintf('Total Consumption "%s" is not a number.', $totalRaw);
+        }
+        if ($total !== null && $expectedDaily !== null && $days !== null && abs($expectedDaily * $days - $total) > 0.02) {
+            $errors[] = sprintf(
+                'Total Consumption %s kWh does not match consumption per day x days per month (%.3f kWh).',
+                $totalRaw,
+                $expectedDaily * $days
+            );
         }
 
         // Optional fields with defaults.
@@ -628,39 +933,46 @@ class ApplianceImportService
             );
         }
 
-        $status = $this->token($value('status'));
-        if ($status === '') {
-            $status = 'active';
-        } elseif (!in_array($status, Appliance::STATUSES, true)) {
-            $errors[] = sprintf(
-                'Status "%s" is not valid. Use one of: %s.',
-                $value('status'),
-                implode(', ', Appliance::STATUSES)
-            );
-        }
-
+        $existingId = 0;
         if ($office !== null && $name !== '') {
-            $key = $this->norm($name) . '|' . $office['id'];
-            if (isset($seen[$key])) {
-                $errors[] = 'This appliance is listed twice for the same office in this file.';
-            } elseif ($this->appliances->existsInOffice($name, $office['id'])) {
-                $errors[] = sprintf('An appliance named "%s" already exists in %s.', $name, $office['label']);
+            // A serial number identifies one unit, so a sheet that lists the
+            // same model twice is two appliances and not a duplicate row.
+            $key = $this->norm($name) . '|' . $office['id'] . '|' . $this->norm($serial);
+            if (isset($seen[$key]) && $serial !== '') {
+                // One serial number cannot belong to two units.
+                $errors[] = sprintf(
+                    'The serial number "%s" is listed twice for this office. Each unit needs its own serial number.',
+                    $serial
+                );
+            } else {
+                // A repeated description without a serial is another unit of
+                // one appliance, so validate() adds its quantity to the first
+                // row instead of storing a second appliance. The same
+                // description is not a duplicate either: it overwrites that
+                // appliance (and its selected month) instead of adding a row.
+                $existing = $this->appliances->findByNameInOffice($name, (int) $office['id'], $serial);
+                $existingId = $existing !== null ? (int) $existing['id'] : 0;
             }
         }
 
         $data = [
             'name' => $name,
             'brand_model' => $brand,
-            'category_id' => $categoryId,
+            'serial_number' => $serial,
+            'year_purchased' => $yearPurchased,
+            'remarks' => $remarks,
             'office_id' => $office['id'] ?? 0,
             'campus_id' => $campusId,
             'quantity' => $quantity ?? 0,
-            'voltage' => $voltage ?? 0.0,
+            'voltage' => $voltage ?? 220.0,
             'wattage' => $wattage ?? 0.0,
             'daily_operating_hours' => $hours ?? 0.0,
+            'days_per_month' => $days,
             'usage_frequency' => $frequency,
             'status' => $status,
-            '_key' => $this->norm($name) . '|' . ($office['id'] ?? 0),
+            '_key' => $this->norm($name) . '|' . ($office['id'] ?? 0) . '|' . $this->norm($serial),
+            '_existing_id' => $existingId,
+            '_location_matched' => $locationMatched,
         ];
 
         return [$data, $errors];
@@ -672,13 +984,6 @@ class ApplianceImportService
      */
     private function lookups(array $scope): array
     {
-        $categories = [];
-        $categoryNames = [];
-        foreach ($this->categories->all() as $category) {
-            $categories[$this->norm((string) $category['name'])] = (int) $category['id'];
-            $categoryNames[] = (string) $category['name'];
-        }
-
         $campuses = [];
         $campusNames = [];
         foreach ($this->organization->campuses($scope) as $campus) {
@@ -701,8 +1006,6 @@ class ApplianceImportService
         }
 
         return [
-            'categories' => $categories,
-            'category_names' => $categoryNames,
             'campuses' => $campuses,
             'campus_names' => $campusNames,
             'offices' => $offices,
@@ -718,6 +1021,26 @@ class ApplianceImportService
         }
 
         return (int) $value;
+    }
+
+    /**
+     * A measurement as written in a sheet: 65, 65W, 1,800, or N/A for a unit
+     * that is not running. Returns null when no number can be read.
+     */
+    private function measuredValue(string $value): ?float
+    {
+        $value = trim($value);
+        if ($value === '' || preg_match('/^n\/?a$/i', $value) === 1) {
+            return null;
+        }
+
+        if (preg_match('/^-?[\d.,\s]+/', $value, $matches) !== 1) {
+            return null;
+        }
+
+        $number = str_replace([',', ' '], '', $matches[0]);
+
+        return is_numeric($number) ? (float) $number : null;
     }
 
     private function floatValue(string $value): ?float

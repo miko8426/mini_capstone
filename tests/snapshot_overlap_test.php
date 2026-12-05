@@ -69,7 +69,6 @@ CREATE TABLE consumption_snapshots (
     period_start TEXT NOT NULL,
     period_end TEXT NOT NULL,
     appliance_name TEXT NOT NULL,
-    category_name TEXT NOT NULL,
     campus_name TEXT NOT NULL,
     office_name TEXT NOT NULL,
     quantity INTEGER NOT NULL,
@@ -79,8 +78,6 @@ CREATE TABLE consumption_snapshots (
     total_kwh DECIMAL(14,4) NOT NULL,
     rate_per_kwh DECIMAL(10,4) NOT NULL,
     electricity_cost DECIMAL(14,2) NOT NULL,
-    emission_factor DECIMAL(10,6) NOT NULL,
-    co2_kg DECIMAL(14,4) NOT NULL,
     notes TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -95,14 +92,12 @@ $addSnapshot = static function (array $data) use ($snapshots): int {
         'office_id' => 1,
         'recorded_by' => null,
         'period_type' => 'monthly',
-        'category_name' => 'Equipment',
         'campus_name' => 'Main Campus',
         'office_name' => 'EE Lab',
         'quantity' => 1,
         'wattage' => 1000,
         'daily_operating_hours' => 10,
         'rate_per_kwh' => 10,
-        'emission_factor' => 0.5,
     ], $data));
 };
 
@@ -114,7 +109,6 @@ $october = $addSnapshot([
     'days_in_period' => 31,
     'total_kwh' => 310,
     'electricity_cost' => 3100,
-    'co2_kg' => 155,
 ]);
 $addSnapshot([
     'appliance_name' => 'Single Day',
@@ -124,7 +118,6 @@ $addSnapshot([
     'days_in_period' => 1,
     'total_kwh' => 10,
     'electricity_cost' => 100,
-    'co2_kg' => 5,
 ]);
 $addSnapshot([
     'appliance_name' => 'Boundary Week',
@@ -134,13 +127,12 @@ $addSnapshot([
     'days_in_period' => 7,
     'total_kwh' => 70,
     'electricity_cost' => 700,
-    'co2_kg' => 35,
 ]);
 
 echo "Snapshots that overlap the window\n";
 $all = $snapshots->totals();
 check('no dates counts everything in full', $all['records'] === 3 && closeTo($all['total_kwh'], 390.0));
-check('cost and emissions stay proportional', closeTo($all['total_cost'], 3900.0, 0.01) && closeTo($all['total_co2'], 195.0));
+check('cost stays proportional to kWh', closeTo($all['total_cost'], 3900.0, 0.01));
 
 $octoberTotals = $snapshots->totals(['date_from' => '2026-10-01', 'date_to' => '2026-10-31']);
 check('a month window takes the whole month and the overlapping week', $octoberTotals['records'] === 2);
@@ -148,7 +140,7 @@ check('October totals include the 3 days of the boundary week', closeTo($october
 
 $halfOctober = $snapshots->totals(['date_from' => '2026-10-16', 'date_to' => '2026-10-31']);
 check('half a month counts half its kWh', closeTo($halfOctober['total_kwh'], 190.0));
-check('the boundary week contributes 3 of its 7 days', closeTo($halfOctober['total_co2'], 95.0));
+check('the boundary week contributes 3 of its 7 days of cost', closeTo($halfOctober['total_cost'], 1900.0, 0.01));
 
 $oneDay = $snapshots->totals(['date_from' => '2026-10-01', 'date_to' => '2026-10-01']);
 check('one day of a monthly snapshot is 1/31 of it', closeTo($oneDay['total_kwh'], 10.0));
@@ -200,7 +192,6 @@ check(
     'the row kWh is scaled to that share',
     closeTo((float) ($byName['October Ledger']['window_kwh'] ?? 0), 160.0)
     && closeTo((float) ($byName['October Ledger']['window_cost'] ?? 0), 1600.0, 0.01)
-    && closeTo((float) ($byName['October Ledger']['window_co2'] ?? 0), 80.0)
 );
 check(
     'the visible period still names the stored period',

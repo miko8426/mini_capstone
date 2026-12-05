@@ -5,7 +5,6 @@ $json = static fn ($data): string => json_encode($data, JSON_HEX_TAG | JSON_HEX_
 $trendLabels = array_map(static fn ($row) => $row['month'], $trend);
 $trendKwh = array_map(static fn ($row) => round((float) $row['total_kwh'], 2), $trend);
 $trendCost = array_map(static fn ($row) => round((float) $row['total_cost'], 2), $trend);
-$trendCo2 = array_map(static fn ($row) => round((float) $row['total_co2'], 2), $trend);
 
 $officeLabels = array_map(
     static fn (array $row): string => !empty($row['campus_name'])
@@ -15,10 +14,9 @@ $officeLabels = array_map(
 );
 
 $chartData = [
-    'trend' => ['labels' => $trendLabels, 'kwh' => $trendKwh, 'cost' => $trendCost, 'co2' => $trendCo2],
+    'trend' => ['labels' => $trendLabels, 'kwh' => $trendKwh, 'cost' => $trendCost],
     'campus' => ['labels' => array_column($byCampus, 'name'), 'values' => array_map(static fn ($r) => round((float) $r['total_kwh'], 2), $byCampus)],
     'office' => ['labels' => $officeLabels, 'values' => array_map(static fn ($r) => round((float) $r['total_kwh'], 2), $byOffice)],
-    'category' => ['labels' => array_column($byCategory, 'name'), 'values' => array_map(static fn ($r) => round((float) $r['total_kwh'], 2), $byCategory)],
     'appliance' => ['labels' => array_column($topAppliances, 'name'), 'values' => array_map(static fn ($r) => round((float) $r['total_kwh'], 2), $topAppliances)],
 ];
 $isMonthlyDefault = $isMonthlyDefault ?? false;
@@ -109,7 +107,6 @@ document.addEventListener('DOMContentLoaded', () => {
 <div class="row g-3 mb-4">
     <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total consumption<?= View::e($basisSuffix) ?></h6><h4 class="mb-0"><?= number_format($totals['total_kwh'], 2) ?> kWh</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
     <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total cost<?= View::e($basisSuffix) ?></h6><h4 class="mb-0">PHP <?= number_format($totals['total_cost'], 2) ?></h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
-    <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1">Total emissions<?= View::e($basisSuffix) ?></h6><h4 class="mb-0"><?= number_format($totals['total_co2'], 2) ?> kg</h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
     <div class="col-sm-6 col-xl-3"><div class="card stat-card"><div class="card-body"><h6 class="text-muted mb-1"><?= $estimateMode ? 'Appliances counted' : 'Historical records' ?></h6><h4 class="mb-0"><?= number_format($totals['records']) ?></h4><div class="text-muted small mt-1"><?= View::e($periodText) ?></div></div></div></div>
 </div>
 
@@ -124,14 +121,13 @@ document.addEventListener('DOMContentLoaded', () => {
 <?php else: ?>
 <div class="row g-4">
     <div class="col-12">
-        <div class="card"><div class="card-header bg-white fw-semibold">Consumption, cost and emission trend by month</div>
+        <div class="card"><div class="card-header bg-white fw-semibold">Consumption and cost trend by month</div>
             <div class="card-body" style="height:320px"><canvas id="trendChart"></canvas></div>
         </div>
     </div>
     <div class="col-lg-5"><div class="card h-100"><div class="card-header bg-white fw-semibold">Consumption by campus</div><div class="card-body"><canvas id="campusChart" height="240"></canvas></div></div></div>
     <div class="col-lg-7"><div class="card h-100"><div class="card-header bg-white fw-semibold">Consumption by office</div><div class="card-body"><canvas id="officeChart" height="240"></canvas></div></div></div>
-    <div class="col-lg-5"><div class="card h-100"><div class="card-header bg-white fw-semibold">Consumption by appliance category</div><div class="card-body"><canvas id="categoryChart" height="240"></canvas></div></div></div>
-    <div class="col-lg-7"><div class="card h-100"><div class="card-header bg-white fw-semibold">High-consumption appliances (top 10)</div><div class="card-body"><canvas id="applianceChart" height="240"></canvas></div></div></div>
+    <div class="col-12"><div class="card"><div class="card-header bg-white fw-semibold">High-consumption appliances (top 10)</div><div class="card-body"><canvas id="applianceChart" height="240"></canvas></div></div></div>
 </div>
 
 <script>
@@ -146,13 +142,12 @@ document.addEventListener('DOMContentLoaded', () => {
             labels: data.trend.labels,
             datasets: [
                 {label: 'kWh', data: data.trend.kwh, borderColor: palette[0], backgroundColor: 'rgba(45,90,39,0.12)', fill: true, tension: 0.3, yAxisID: 'y'},
-                {label: 'CO2e (kg)', data: data.trend.co2, borderColor: palette[1], backgroundColor: 'transparent', tension: 0.3, yAxisID: 'y'},
                 {label: 'Cost (PHP)', data: data.trend.cost, borderColor: palette[3], backgroundColor: 'transparent', tension: 0.3, yAxisID: 'y1'},
             ],
         },
         options: {responsive: true, maintainAspectRatio: false, interaction: {mode: 'index', intersect: false},
             layout: {padding: {right: 12}},
-            scales: {y: {beginAtZero: true, title: {display: true, text: 'kWh / kg CO2e'}},
+            scales: {y: {beginAtZero: true, title: {display: true, text: 'kWh'}},
                      y1: {beginAtZero: true, position: 'right', grid: {drawOnChartArea: false}, title: {display: true, text: 'PHP'}}}}
     });
 
@@ -171,7 +166,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     bar('campusChart', data.campus.labels, data.campus.values, false, true);
     bar('officeChart', data.office.labels, data.office.values, true);
-    bar('categoryChart', data.category.labels, data.category.values, false, true);
     bar('applianceChart', data.appliance.labels, data.appliance.values, true);
 });
 </script>

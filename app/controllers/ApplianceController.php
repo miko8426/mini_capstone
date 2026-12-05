@@ -10,23 +10,26 @@ use App\Helpers\Session;
 use App\Helpers\View;
 use App\Middleware\AuthMiddleware;
 use App\Models\Appliance;
-use App\Models\ApplianceCategory;
 use App\Models\Organization;
+use App\Services\ApplianceExportService;
 use App\Services\ApplianceImportService;
+use App\Services\UsageImportService;
+use DateTimeImmutable;
 use RuntimeException;
 use Throwable;
 
 class ApplianceController extends BaseController
 {
+    /** Months one upload may be recorded for. */
+    private const MAX_IMPORT_MONTHS = 24;
+
     private Appliance $appliances;
-    private ApplianceCategory $categories;
     private Organization $organization;
 
     public function __construct()
     {
         AuthMiddleware::handle();
         $this->appliances = new Appliance();
-        $this->categories = new ApplianceCategory();
         $this->organization = new Organization();
     }
 
@@ -45,7 +48,6 @@ class ApplianceController extends BaseController
             'pages' => $result['pages'],
             'filters' => $filters,
             'stats' => $this->appliances->stats($filters),
-            'categories' => $this->categories->all(),
             'campuses' => $this->organization->campuses(Auth::scope()),
             'offices' => $this->scopedOffices(),
             'summary' => [
@@ -101,24 +103,39 @@ class ApplianceController extends BaseController
         $errors = [];
         $preview = null;
 
+        $monthFrom = trim((string) ($_POST['month_from'] ?? ''));
+        $monthTo = trim((string) ($_POST['month_to'] ?? ''));
+
         try {
             $file = $this->uploadedImportFile();
+            $months = $this->importMonths($monthFrom, $monthTo);
+
             $parsed = $service->parse($file['path'], $file['name']);
             if ($parsed['errors'] !== []) {
                 $errors = $parsed['errors'];
             } else {
                 $validated = $service->validate($parsed['rows'], Auth::scope());
+                $valid = array_values(array_filter(
+                    $validated['rows'],
+                    static fn (array $row): bool => $row['errors'] === [] && $row['data'] !== null
+                ));
+
                 $preview = [
                     'file' => $file['name'],
+                    'months' => $months,
                     'rows' => $validated['rows'],
                     'valid' => $validated['valid'],
                     'invalid' => $validated['invalid'],
+                    'merged' => $validated['merged'],
+                    'overwrite' => count(array_filter($valid, static fn (array $row): bool => $row['existing'])),
+                    'create' => count(array_filter($valid, static fn (array $row): bool => !$row['existing'])),
                 ];
 
                 // Confirmation reloads the parsed rows from the session so the
-                // browser cannot alter the payload before it is inserted.
+                // browser cannot alter the payload before it is stored.
                 Session::set('appliance_import', [
                     'file' => $file['name'],
+                    'months' => $months,
                     'rows' => $parsed['rows'],
                     'created' => time(),
                 ]);
@@ -131,7 +148,11 @@ class ApplianceController extends BaseController
             http_response_code(422);
         }
 
-        $this->renderImport($preview, $errors, ['file' => $_FILES['import_file']['name'] ?? '']);
+        $this->renderImport($preview, $errors, [
+            'file' => $_FILES['import_file']['name'] ?? '',
+            'month_from' => $monthFrom,
+            'month_to' => $monthTo,
+        ]);
     }
 
     /**
@@ -154,6 +175,13 @@ class ApplianceController extends BaseController
             $this->redirect('/appliances/import');
         }
 
+        $months = $this->storedMonths($stored['months'] ?? null);
+        if ($months === []) {
+            Session::delete('appliance_import');
+            Session::flash('error', 'The import preview has no recording months. Please upload the file again.');
+            $this->redirect('/appliances/import');
+        }
+
         $service = new ApplianceImportService();
         $validated = $service->validate($stored['rows'], Auth::scope());
         $importable = array_values(array_filter(
@@ -161,26 +189,36 @@ class ApplianceController extends BaseController
             static fn (array $row): bool => $row['errors'] === [] && $row['data'] !== null
         ));
 
+        $preview = [
+            'file' => (string) ($stored['file'] ?? ''),
+            'months' => $months,
+            'rows' => $validated['rows'],
+            'valid' => $validated['valid'],
+            'invalid' => $validated['invalid'],
+            'overwrite' => count(array_filter($importable, static fn (array $row): bool => $row['existing'])),
+            'create' => count(array_filter($importable, static fn (array $row): bool => !$row['existing'])),
+        ];
+
         if ($importable === []) {
             http_response_code(422);
-            $this->renderImport([
-                'file' => (string) ($stored['file'] ?? ''),
-                'rows' => $validated['rows'],
-                'valid' => $validated['valid'],
-                'invalid' => $validated['invalid'],
-            ], ['No row passed validation, so nothing was imported.']);
+            $this->renderImport($preview, ['No row passed validation, so nothing was imported.']);
             return;
         }
 
-        $result = $service->persist($importable);
+        $result = $service->persist(
+            $importable,
+            $months,
+            (int) Session::get('user_id'),
+            (string) ($stored['file'] ?? '')
+        );
+
         if ($result['errors'] !== []) {
             http_response_code(422);
-            $this->renderImport([
+            $this->renderImport($preview, $result['errors'], [
                 'file' => (string) ($stored['file'] ?? ''),
-                'rows' => $validated['rows'],
-                'valid' => $validated['valid'],
-                'invalid' => $validated['invalid'],
-            ], $result['errors']);
+                'month_from' => $months[0],
+                'month_to' => $months[count($months) - 1],
+            ]);
             return;
         }
 
@@ -189,10 +227,34 @@ class ApplianceController extends BaseController
             'IMPORT',
             'appliances',
             null,
-            sprintf('Imported %d appliance(s) from %s', $result['inserted'], (string) ($stored['file'] ?? 'upload'))
+            sprintf(
+                'Imported %d appliance(s) for %s from %s (%d new, %d updated)',
+                $result['inserted'] + $result['updated'],
+                $this->monthsLabel($months),
+                (string) ($stored['file'] ?? 'upload'),
+                $result['inserted'],
+                $result['updated']
+            )
         );
 
-        $message = sprintf('%d appliance%s imported successfully.', $result['inserted'], $result['inserted'] === 1 ? '' : 's');
+        $message = sprintf(
+            '%d appliance%s saved for %s (%d new, %d updated).',
+            $result['inserted'] + $result['updated'],
+            $result['inserted'] + $result['updated'] === 1 ? '' : 's',
+            $this->monthsLabel($months),
+            $result['inserted'],
+            $result['updated']
+        );
+        if ($result['months'] > 0) {
+            $message .= sprintf(
+                ' %d month usage record%s stored.',
+                $result['months'],
+                $result['months'] === 1 ? '' : 's'
+            );
+        }
+        foreach ($result['warnings'] as $warning) {
+            $message .= ' ' . $warning;
+        }
         if ($validated['invalid'] > 0) {
             $message .= sprintf(
                 ' %d invalid row%s %s skipped.',
@@ -212,10 +274,44 @@ class ApplianceController extends BaseController
     {
         $this->guardManage();
 
+        // The example rows name an office the user already has, so the
+        // downloaded file can be imported as soon as the sample rows are
+        // replaced.
+        $offices = $this->organization->offices(Auth::scope());
+        $office = $offices[0] ?? null;
+
         header('Content-Type: text/csv; charset=UTF-8');
         header('Content-Disposition: attachment; filename="appliance-import-template.csv"');
         header('Cache-Control: no-store');
-        echo (new ApplianceImportService())->templateCsv();
+        echo (new ApplianceImportService())->templateCsv(
+            (string) ($office['name'] ?? ''),
+            (string) ($office['campus_name'] ?? '')
+        );
+        exit;
+    }
+
+    /**
+     * Download the inventory matching the current filters as CSV.
+     *
+     * The headings and values match the import format, so the file can be
+     * edited in Excel and imported again.
+     */
+    public function exportCsv(): void
+    {
+        $filters = Auth::applyScope($this->filters());
+        $rows = $this->appliances->exportRows($filters);
+
+        Audit::record(
+            'EXPORT',
+            'appliances',
+            null,
+            sprintf('Exported %d appliance(s) as CSV', count($rows))
+        );
+
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="eco-metrics-inventory-' . date('Y-m-d') . '.csv"');
+        header('Cache-Control: no-store');
+        echo (new ApplianceExportService())->csv($rows);
         exit;
     }
 
@@ -246,7 +342,7 @@ class ApplianceController extends BaseController
         $this->guardCsrf('/appliances/' . $id . '/edit');
 
         $appliance = $this->findOr404($id);
-        [$data, $errors] = $this->validate($_POST);
+        [$data, $errors] = $this->validate($_POST, $id);
         if ($errors !== []) {
             http_response_code(422);
             $this->renderForm($appliance, $errors, $_POST);
@@ -372,7 +468,6 @@ class ApplianceController extends BaseController
             'appliance' => $appliance,
             'errors' => $errors,
             'old' => $old,
-            'categories' => $this->categories->all(),
             'campuses' => $this->organization->campuses(Auth::scope()),
             'offices' => $this->scopedOffices(),
             'statuses' => Appliance::STATUSES,
@@ -383,14 +478,17 @@ class ApplianceController extends BaseController
 
     /**
      * @param array<string, mixed> $input
+     * @param int|null $applianceId The record being edited, so it can keep its own name.
      * @return array{0: array<string, mixed>, 1: array<int, string>}
      */
-    private function validate(array $input): array
+    private function validate(array $input, ?int $applianceId = null): array
     {
         $data = [
             'name' => trim((string) ($input['name'] ?? '')),
             'brand_model' => trim((string) ($input['brand_model'] ?? '')),
-            'category_id' => (int) ($input['category_id'] ?? 0),
+            'serial_number' => trim((string) ($input['serial_number'] ?? '')),
+            'year_purchased' => trim((string) ($input['year_purchased'] ?? '')),
+            'remarks' => trim((string) ($input['remarks'] ?? '')),
             'office_id' => (int) ($input['office_id'] ?? 0),
             'campus_id' => (int) ($input['campus_id'] ?? 0),
             'quantity' => (int) ($input['quantity'] ?? 0),
@@ -412,8 +510,21 @@ class ApplianceController extends BaseController
             $errors[] = 'Brand / model must not exceed 100 characters.';
         }
 
-        if ($data['category_id'] <= 0 || $this->categories->find($data['category_id']) === null) {
-            $errors[] = 'Select a valid appliance category.';
+        if (mb_strlen($data['serial_number']) > 100) {
+            $errors[] = 'Serial number must not exceed 100 characters.';
+        }
+
+        if (mb_strlen($data['remarks']) > 255) {
+            $errors[] = 'Remarks must not exceed 255 characters.';
+        }
+
+        // The purchase year is optional, but a value has to be a real year.
+        if ($data['year_purchased'] !== ''
+            && (preg_match('/^\d{4}$/', $data['year_purchased']) !== 1
+                || (int) $data['year_purchased'] < 1900
+                || (int) $data['year_purchased'] > (int) date('Y') + 1)) {
+            $errors[] = sprintf('Year Purchase must be a year between 1900 and %d.', (int) date('Y') + 1);
+            $data['year_purchased'] = '';
         }
 
         // An office must exist before an appliance can be assigned to it.
@@ -427,6 +538,15 @@ class ApplianceController extends BaseController
             }
             if ($data['campus_id'] > 0 && (int) $office['campus_id'] !== $data['campus_id']) {
                 $errors[] = 'The selected office does not belong to the chosen campus.';
+            }
+            // Same rule bulk import applies, so both paths keep one row per
+            // appliance instead of splitting its usage between two records.
+            if ($data['name'] !== '' && $this->appliances->existsInOffice($data['name'], (int) $office['id'], $applianceId)) {
+                $errors[] = sprintf(
+                    'An appliance named "%s" already exists in %s. Edit that record instead of adding a second one.',
+                    $data['name'],
+                    $office['name'] . ' (' . $office['campus_name'] . ')'
+                );
             }
         }
 
@@ -466,7 +586,6 @@ class ApplianceController extends BaseController
     {
         $filters = [
             'search' => trim((string) ($_GET['search'] ?? '')),
-            'category_id' => (int) ($_GET['category_id'] ?? 0),
             'campus_id' => (int) ($_GET['campus_id'] ?? 0),
             'office_id' => (int) ($_GET['office_id'] ?? 0),
             'status' => (string) ($_GET['status'] ?? ''),
@@ -526,12 +645,86 @@ class ApplianceController extends BaseController
             'preview' => $preview,
             'errors' => $errors,
             'old' => $old,
+            'monthFrom' => (string) ($old['month_from'] ?? date('Y-m')),
+            'monthTo' => (string) ($old['month_to'] ?? date('Y-m')),
+            'maxMonths' => self::MAX_IMPORT_MONTHS,
             'columns' => ApplianceImportService::COLUMNS,
             'requiredColumns' => ApplianceImportService::REQUIRED_COLUMNS,
             'maxRows' => ApplianceImportService::MAX_ROWS,
             'maxBytes' => ApplianceImportService::MAX_BYTES,
             'csrfToken' => Session::generateCsrfToken(),
         ]);
+    }
+
+    /**
+     * Every month between two YYYY-MM keys, in order.
+     *
+     * The sheet carries one set of figures, so a range means the same figures
+     * are recorded for each month in it.
+     *
+     * @return array<int, string>
+     */
+    private function importMonths(string $from, string $to): array
+    {
+        if (UsageImportService::monthRange($from) === null || UsageImportService::monthRange($to) === null) {
+            throw new RuntimeException('Select the first and last month this file was recorded for.');
+        }
+
+        if ($from > $to) {
+            throw new RuntimeException('The "From" month must be the same as or earlier than the "To" month.');
+        }
+
+        $months = [];
+        $cursor = new DateTimeImmutable($from . '-01');
+        $last = new DateTimeImmutable($to . '-01');
+        while ($cursor <= $last) {
+            $months[] = $cursor->format('Y-m');
+            $cursor = $cursor->modify('+1 month');
+        }
+
+        if (count($months) > self::MAX_IMPORT_MONTHS) {
+            throw new RuntimeException(sprintf(
+                'Record at most %d months in one import.',
+                self::MAX_IMPORT_MONTHS
+            ));
+        }
+
+        return $months;
+    }
+
+    /**
+     * The months a stored preview may be confirmed for.
+     *
+     * @param mixed $value
+     * @return array<int, string>
+     */
+    private function storedMonths($value): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+
+        $months = [];
+        foreach ($value as $month) {
+            if (is_string($month) && UsageImportService::monthRange($month) !== null) {
+                $months[] = $month;
+            }
+        }
+
+        return array_values(array_unique($months));
+    }
+
+    /**
+     * "January 2026" for one month, "January 2026 to November 2026" for a range.
+     *
+     * @param array<int, string> $months
+     */
+    private function monthsLabel(array $months): string
+    {
+        $first = date('F Y', (int) strtotime($months[0] . '-01'));
+        $last = date('F Y', (int) strtotime($months[count($months) - 1] . '-01'));
+
+        return $first === $last ? $first : $first . ' to ' . $last;
     }
 
     /**

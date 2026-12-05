@@ -75,6 +75,7 @@ $field = static function (array $user, string $name): string {
 <?php
 $userModalFields = static function (array $user = []) use ($roles, $campuses, $offices): void {
     $selectedRole = (int) ($user['role_id'] ?? 0);
+    $isAdminAccount = ($user['role_name'] ?? '') === 'Admin';
     $selectedCampus = (int) ($user['campus_id'] ?? 0);
     $selectedOffice = (int) ($user['office_id'] ?? 0);
     ?>
@@ -88,8 +89,12 @@ $userModalFields = static function (array $user = []) use ($roles, $campuses, $o
         <div class="col-6"><label class="form-label">Role</label>
             <select name="role_id" class="form-select" required>
                 <option value="">Select role</option>
-                <?php foreach ($roles as $role): ?><option value="<?= (int) $role['id'] ?>" <?= $selectedRole === (int) $role['id'] ? 'selected' : '' ?>><?= View::e($role['name']) ?></option><?php endforeach; ?>
+                <?php foreach ($roles as $role): ?>
+                    <?php if ($role['name'] === 'Admin' && !$isAdminAccount) { continue; } ?>
+                    <option value="<?= (int) $role['id'] ?>" <?= $selectedRole === (int) $role['id'] ? 'selected' : '' ?>><?= View::e($role['name']) ?></option>
+                <?php endforeach; ?>
             </select>
+            <?php if (!$isAdminAccount): ?><div class="form-text">The Admin role cannot be assigned here.</div><?php endif; ?>
         </div>
         <div class="col-6"><label class="form-label">Status</label>
             <select name="status" class="form-select">

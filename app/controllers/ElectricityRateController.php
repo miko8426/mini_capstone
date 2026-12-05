@@ -132,7 +132,7 @@ class ElectricityRateController extends BaseController
     {
         if (!Auth::canAdminister()) {
             http_response_code(403);
-            exit('Access Denied: only a System Administrator can manage electricity rates.');
+            exit('Access Denied: only a Admin can manage electricity rates.');
         }
     }
 

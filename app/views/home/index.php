@@ -8,7 +8,7 @@ $userRole = $userRole ?? '';
 $campuses = $campuses ?? [];
 $officeCount = $officeCount ?? 0;
 $applianceCount = $applianceCount ?? 0;
-$totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
+$totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -17,11 +17,9 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Eco Metrics | Carlos Hilado Memorial State University</title>
     <link rel="icon" type="image/jpeg" href="/assets/img/chmsu-logo.jpg">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="/assets/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.css">
+    <link href="/assets/vendor/fonts/plus-jakarta-sans.css" rel="stylesheet">
 
     <style>
         :root {
@@ -503,11 +501,11 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
                     </div>
 
                     <h1 class="hero-title">
-                        Energy &amp; Carbon Footprint Monitoring System
+                        Energy Consumption Monitoring System
                     </h1>
 
                     <p class="hero-subtitle">
-                        A centralized institutional platform for monitoring electricity consumption, auditing appliance energy efficiency, tracking greenhouse gas emissions, and supporting sustainable energy governance across all CHMSU campuses and offices.
+                        A centralized institutional platform for monitoring electricity consumption, auditing appliance energy efficiency, and supporting sustainable energy governance across all CHMSU campuses and offices.
                     </p>
 
                     <div class="hero-buttons">
@@ -547,7 +545,7 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
                                 </div>
                                 <div>
                                     <div class="guidance-item-title">Real-Time Consumption Tracking</div>
-                                    <p class="guidance-item-desc">Automated calculation of kilowatt-hours, electricity costs, and CO2 emissions from appliance runtimes.</p>
+                                    <p class="guidance-item-desc">Automated calculation of kilowatt-hours and electricity costs from appliance runtimes.</p>
                                 </div>
                             </div>
 
@@ -649,7 +647,7 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
                             <i class="bi bi-calculator"></i>
                         </div>
                         <h4 class="feature-title">Mathematical Formula Modeling</h4>
-                        <p class="feature-text">Applies standardized energy equations: <code>kWh = (Qty × Watts × Hours) ÷ 1000</code> with dynamic electricity rate and emission factor multiplication.</p>
+                        <p class="feature-text">Applies standardized energy equations: <code>kWh = (Qty × Watts × Hours) ÷ 1000</code> with dynamic electricity rate multiplication.</p>
                     </div>
                 </div>
 
@@ -660,16 +658,6 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
                         </div>
                         <h4 class="feature-title">Role &amp; Scope Access Control</h4>
                         <p class="feature-text">Provides strictly scoped views for campus directors and office coordinators, ensuring staff manage only their authorized organizational assets.</p>
-                    </div>
-                </div>
-
-                <div class="col-md-6 col-lg-4">
-                    <div class="feature-box">
-                        <div class="feature-icon-wrapper">
-                            <i class="bi bi-cloud-haze2"></i>
-                        </div>
-                        <h4 class="feature-title">Carbon Emission Accounting</h4>
-                        <p class="feature-text">Translates raw electricity usage directly into kilograms of CO2 equivalent using official grid emission factors for environmental reporting.</p>
                     </div>
                 </div>
 
@@ -793,7 +781,7 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
                         <img src="/assets/img/chmsu-logo.jpg" alt="CHMSU Logo" style="width: 38px; height: 38px; border-radius: 50%; background: #fff;">
                         <span class="text-white fw-bold fs-5">Eco Metrics</span>
                     </div>
-                    <p class="mb-2">Energy &amp; Carbon Footprint Monitoring System for Carlos Hilado Memorial State University.</p>
+                    <p class="mb-2">Energy Consumption Monitoring System for Carlos Hilado Memorial State University.</p>
                     <p class="small text-white-50 mb-0">Empowering institutional sustainability through data-driven energy accounting.</p>
                 </div>
 
@@ -825,6 +813,6 @@ $totals = $totals ?? ['total_kwh' => 0, 'total_cost' => 0, 'total_co2' => 0];
         </div>
     </footer>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </body>
 </html>

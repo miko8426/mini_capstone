@@ -8,9 +8,9 @@
  * page's own $records, $estimate or $totals.
  *
  * @var array{month: string, records: int,
- *            recorded: array{total_kwh: float, total_cost: float, total_co2: float},
+ *            recorded: array{total_kwh: float, total_cost: float},
  *            estimate: array{period_start: string, period_end: string,
- *                            kwh: float, cost: float, co2: float}}|null $monthBasis
+ *                            kwh: float, cost: float}}|null $monthBasis
  */
 use App\Helpers\View;
 
@@ -31,15 +31,13 @@ $basisProjected = $monthBasis['estimate'];
             <div class="small mt-1">
                 <strong>Recorded</strong> — <?= number_format($basisRecords) ?> saved snapshot<?= $basisRecords === 1 ? '' : 's' ?> for <?= View::e($basisMonthLabel) ?>:
                 <?= number_format((float) $basisRecorded['total_kwh'], 2) ?> kWh ·
-                PHP <?= number_format((float) $basisRecorded['total_cost'], 2) ?> ·
-                <?= number_format((float) $basisRecorded['total_co2'], 2) ?> kg CO2e.
+                PHP <?= number_format((float) $basisRecorded['total_cost'], 2) ?>.
                 This is logged usage only, and History/Analytics report it when the selected dates cover those snapshots.
             </div>
             <div class="small mt-1">
                 <strong>Estimated month to date</strong> — every appliance in the inventory, from <?= View::e($basisProjected['period_start']) ?> through <?= View::e($basisProjected['period_end']) ?> (accrual stops on the day an appliance was retired), today up to now:
                 <?= number_format((float) $basisProjected['kwh'], 3) ?> kWh ·
-                PHP <?= number_format((float) $basisProjected['cost'], 2) ?> ·
-                <?= number_format((float) $basisProjected['co2'], 3) ?> kg CO2e.
+                PHP <?= number_format((float) $basisProjected['cost'], 2) ?>.
                 This is the projection the Dashboard cards tick.
             </div>
         </div>

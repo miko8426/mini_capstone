@@ -20,9 +20,9 @@ require_once __DIR__ . '/../vendor/autoload.php';
 use App\Models\Appliance;
 use App\Models\ConsumptionSnapshot;
 use App\Models\ElectricityRate;
-use App\Models\EmissionFactor;
 use App\Models\Notification;
 use App\Models\Threshold;
+use App\Models\UsagePause;
 use App\Services\ApplianceEstimateService;
 use App\Services\NotificationService;
 
@@ -80,19 +80,14 @@ CREATE TABLE users (
     campus_id INTEGER NULL,
     office_id INTEGER NULL
 );
-CREATE TABLE appliance_categories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE appliances (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    category_id INTEGER NOT NULL,
     office_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     brand_model TEXT NULL,
+    serial_number TEXT NULL,
+    year_purchased INTEGER NULL,
+    remarks TEXT NULL,
     voltage DECIMAL(8,2) NOT NULL DEFAULT 220,
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
@@ -110,11 +105,14 @@ CREATE TABLE electricity_rates (
     rate_per_kwh DECIMAL(10,4) NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1
 );
-CREATE TABLE emission_factors (
+CREATE TABLE usage_pauses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    effective_date DATE NOT NULL,
-    kg_co2_per_kwh DECIMAL(10,6) NOT NULL,
-    is_active INTEGER NOT NULL DEFAULT 1
+    started_at DATETIME NOT NULL,
+    ended_at DATETIME NULL,
+    started_by INTEGER NULL,
+    ended_by INTEGER NULL,
+    note TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE consumption_thresholds (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,7 +137,7 @@ CREATE TABLE notifications (
 CREATE UNIQUE INDEX uk_notification_dedupe ON notifications (user_id, threshold_id, period_key);
 SQL);
 
-$pdo->exec("INSERT INTO roles (id, name) VALUES (1, 'Super Admin'), (2, 'Campus Manager'), (3, 'Department Auditor')");
+$pdo->exec("INSERT INTO roles (id, name) VALUES (1, 'Admin'), (2, 'Campus Director'), (3, 'Staff')");
 $pdo->exec("INSERT INTO campuses (id, name, code) VALUES (1, 'Main Campus', 'MC'), (2, 'North Campus', 'NC')");
 $pdo->exec(<<<'SQL'
 INSERT INTO offices (id, campus_id, room_number, name) VALUES
@@ -155,9 +153,7 @@ INSERT INTO users (id, role_id, first_name, last_name, email, status, campus_id,
     (4, 3, 'Owen', 'Office', 'office@example.test', 'active', 1, 1),
     (5, 2, 'Gone', 'User', 'gone@example.test', 'inactive', 1, NULL)
 SQL);
-$pdo->exec("INSERT INTO appliance_categories (id, name) VALUES (1, 'Equipment')");
 $pdo->exec("INSERT INTO electricity_rates (effective_date, rate_per_kwh, is_active) VALUES ('2026-01-01', 10.0000, 1)");
-$pdo->exec("INSERT INTO emission_factors (effective_date, kg_co2_per_kwh, is_active) VALUES ('2026-01-01', 0.500000, 1)");
 
 /**
  * 10 operating hours and one unit, so wattage / 100 is the daily kWh.
@@ -165,9 +161,9 @@ $pdo->exec("INSERT INTO emission_factors (effective_date, kg_co2_per_kwh, is_act
 $addAppliance = static function (string $name, int $officeId, int $wattage) use ($pdo): void {
     $stmt = $pdo->prepare(
         'INSERT INTO appliances
-            (category_id, office_id, name, wattage, quantity, daily_operating_hours,
+            (office_id, name, wattage, quantity, daily_operating_hours,
              status, created_at)
-         VALUES (1, ?, ?, ?, 1, 10, ?, ?)'
+         VALUES (?, ?, ?, 1, 10, ?, ?)'
     );
     $stmt->execute([$officeId, $name, $wattage, 'active', '2026-01-01 00:00:00']);
 };
@@ -188,7 +184,7 @@ SQL);
 $estimates = new ApplianceEstimateService(
     new Appliance($pdo),
     new ElectricityRate($pdo),
-    new EmissionFactor($pdo)
+    new UsagePause($pdo)
 );
 $notifications = new Notification($pdo);
 $service = new NotificationService(

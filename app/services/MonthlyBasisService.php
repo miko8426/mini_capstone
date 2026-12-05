@@ -35,9 +35,9 @@ class MonthlyBasisService
      * @param array<string, mixed> $filters Scope or selection (campus_id, office_id, ...).
      * @param array<string, mixed>|null $estimate Already computed `live()` result, to avoid repeating the projection.
      * @return array{month: string, records: int,
-     *               recorded: array{total_kwh: float, total_cost: float, total_co2: float},
+     *               recorded: array{total_kwh: float, total_cost: float},
      *               estimate: array{period_start: string, period_end: string,
-     *                               kwh: float, cost: float, co2: float}}|null
+     *                               kwh: float, cost: float}}|null
      */
     public function summary(array $filters = [], ?array $estimate = null): ?array
     {
@@ -58,14 +58,12 @@ class MonthlyBasisService
             'recorded' => [
                 'total_kwh' => $recorded['total_kwh'],
                 'total_cost' => $recorded['total_cost'],
-                'total_co2' => $recorded['total_co2'],
             ],
             'estimate' => [
                 'period_start' => (string) $estimate['period_start'],
                 'period_end' => (string) $estimate['period_end'],
                 'kwh' => (float) $estimate['kwh'],
                 'cost' => (float) $estimate['cost'],
-                'co2' => (float) $estimate['co2'],
             ],
         ];
     }

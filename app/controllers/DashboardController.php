@@ -12,6 +12,7 @@ use App\Models\Appliance;
 use App\Models\ConsumptionSnapshot;
 use App\Models\Notification;
 use App\Models\Organization;
+use App\Models\UsagePause;
 use App\Services\ApplianceEstimateService;
 use App\Services\CalculationService;
 use App\Services\MonthlyBasisService;
@@ -32,9 +33,9 @@ class DashboardController extends BaseController
         $organization = new Organization();
         $notifications = new Notification();
 
-        // Consumption, cost and emission cards are a real-time month-to-date
-        // estimate: completed days count in full, today accrues second by
-        // second, and the cards keep ticking between page loads.
+        // Consumption and cost cards are a real-time month-to-date estimate:
+        // completed days count in full, today accrues second by second, and the
+        // cards keep ticking between page loads.
         $estimateService = new ApplianceEstimateService($appliances);
         $live = $estimateService->live($scope);
         $periodLabel = 'Month to date · '
@@ -72,6 +73,9 @@ class DashboardController extends BaseController
         $highCount = $estimates === [] ? 0 : max(1, (int) ceil(count($estimates) * 0.1));
 
         $userId = (int) Session::get('user_id');
+        // The running brownout pause, if any: the header hides its "pause"
+        // control while usage is already stopped.
+        $usagePause = (new UsagePause())->active();
 
         View::render('dashboard/index', [
             'pageTitle' => 'Dashboard',
@@ -80,7 +84,6 @@ class DashboardController extends BaseController
                 'total_appliances' => count($activeAppliances),
                 'total_consumption' => $live['kwh'],
                 'total_cost' => $live['cost'],
-                'total_emissions' => $live['co2'],
                 'total_offices' => count($offices),
                 'high_consumption' => $highCount,
                 'month_label' => $periodLabel,
@@ -99,6 +102,7 @@ class DashboardController extends BaseController
             'recent' => $snapshots->paginate($scope, 1, 5)['items'],
             'csrfToken' => Session::generateCsrfToken(),
             'canRecord' => Auth::canManage(),
+            'usagePause' => $usagePause,
         ]);
     }
 }

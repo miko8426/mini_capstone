@@ -107,7 +107,7 @@ class Notification
     {
         $rows = $this->pdo->query(
             "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-             WHERE r.name = 'Super Admin' AND u.status = 'active' AND u.deleted_at IS NULL"
+             WHERE r.name = 'Admin' AND u.status = 'active' AND u.deleted_at IS NULL"
         )->fetchAll(PDO::FETCH_COLUMN);
 
         return array_map('intval', $rows);

@@ -35,9 +35,6 @@ $dailyTotal = $dailyPerUnit * $quantity;
             <div class="card-header bg-white fw-semibold">Appliance Details</div>
             <div class="card-body">
                 <dl class="row mb-0">
-                    <dt class="col-sm-5">Appliance Category</dt>
-                    <dd class="col-sm-7"><?= View::e($appliance['category_name']) ?></dd>
-
                     <dt class="col-sm-5">Quantity</dt>
                     <dd class="col-sm-7"><?= number_format($quantity) ?> unit<?= $quantity === 1 ? '' : 's' ?></dd>
 
@@ -49,6 +46,15 @@ $dailyTotal = $dailyPerUnit * $quantity;
 
                     <dt class="col-sm-5">Daily Operating Hours</dt>
                     <dd class="col-sm-7"><?= number_format($hours, 2) ?> hour<?= $hours == 1.0 ? '' : 's' ?></dd>
+
+                    <dt class="col-sm-5">Unit details</dt>
+                    <dd class="col-sm-7">
+                        <div>Serial: <?= View::e($appliance['serial_number'] ?: '—') ?></div>
+                        <div>Year purchased: <?= View::e($appliance['year_purchased'] ? (string) $appliance['year_purchased'] : '—') ?></div>
+                        <?php if (!empty($appliance['remarks'])): ?>
+                            <div class="text-muted"><?= View::e($appliance['remarks']) ?></div>
+                        <?php endif; ?>
+                    </dd>
 
                     <dt class="col-sm-5">Usage Frequency</dt>
                     <dd class="col-sm-7"><?= View::e(ucfirst((string) $appliance['usage_frequency'])) ?></dd>
