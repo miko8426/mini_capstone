@@ -14,7 +14,6 @@ use PDO;
 class Appliance
 {
     public const STATUSES = ['active', 'under_maintenance', 'decommissioned'];
-    public const USAGE_FREQUENCIES = ['daily', 'weekly', 'monthly', 'occasional'];
 
     private PDO $pdo;
 
@@ -180,8 +179,8 @@ class Appliance
         $stmt = $this->pdo->prepare(
             'INSERT INTO appliances
                 (office_id, name, brand_model, serial_number, voltage, wattage, quantity,
-                 daily_operating_hours, year_purchased, remarks,
-                 usage_frequency, status, status_changed_on)
+                 daily_operating_hours, days_per_month, year_purchased, remarks,
+                 status, status_changed_on)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
@@ -193,9 +192,9 @@ class Appliance
             $data['wattage'],
             (int) $data['quantity'],
             $data['daily_operating_hours'],
+            self::decimalOrNull($data['days_per_month'] ?? null),
             isset($data['year_purchased']) && $data['year_purchased'] !== '' ? (int) $data['year_purchased'] : null,
             self::textOrNull($data['remarks'] ?? null),
-            $data['usage_frequency'],
             $data['status'],
             // Added already retired? Remember the day it was not counted from.
             $data['status'] === 'active' ? null : date('Y-m-d'),
@@ -216,8 +215,7 @@ class Appliance
         $stmt = $this->pdo->prepare(
             'UPDATE appliances
              SET office_id = ?, name = ?, brand_model = ?, serial_number = ?, voltage = ?,
-                 wattage = ?, quantity = ?, daily_operating_hours = ?, year_purchased = ?, remarks = ?,
-                 usage_frequency = ?,
+                 wattage = ?, quantity = ?, daily_operating_hours = ?, days_per_month = ?, year_purchased = ?, remarks = ?,
                  status_changed_on = CASE
                      WHEN ? = \'active\' AND status <> \'active\' THEN ?
                      WHEN ? <> \'active\' AND status = \'active\' THEN ?
@@ -236,9 +234,9 @@ class Appliance
             $data['wattage'],
             (int) $data['quantity'],
             $data['daily_operating_hours'],
+            self::decimalOrNull($data['days_per_month'] ?? null),
             isset($data['year_purchased']) && $data['year_purchased'] !== '' ? (int) $data['year_purchased'] : null,
             self::textOrNull($data['remarks'] ?? null),
-            $data['usage_frequency'],
             $data['status'],
             $today,
             $data['status'],
@@ -259,6 +257,21 @@ class Appliance
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
+    }
+
+    /**
+     * An optional number the form or importer hands over: "" and "N/A" are
+     * stored as NULL so an unknown figure never reads back as zero.
+     */
+    private static function decimalOrNull(mixed $value): ?float
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $value = trim((string) $value);
+
+        return $value === '' || !is_numeric($value) ? null : (float) $value;
     }
 
     public function updateStatus(int $id, string $status): bool

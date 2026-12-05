@@ -40,11 +40,11 @@ INSERT INTO `user_permissions` (`user_id`, `permission_key`) VALUES
 (3, 'input_usage');
 
 -- 7. APPLIANCES SEED
-INSERT INTO `appliances` (`id`, `office_id`, `name`, `brand_model`, `voltage`, `wattage`, `quantity`, `daily_operating_hours`, `usage_frequency`, `status`) VALUES
-(1, 1, 'Split AC 2HP', 'Carrier Inverter', 220.00, 1800.00, 2, 8.00, 'daily', 'active'),
-(2, 3, 'Desktop Workstation PC', 'Dell OptiPlex 7090', 220.00, 250.00, 30, 9.50, 'daily', 'active'),
-(3, 2, 'LED Ceiling Panel 40W', 'Philips MasterLED', 220.00, 40.00, 10, 10.00, 'daily', 'active'),
-(4, 2, 'Water Dispenser', 'Hanabishi Hot/Cold', 220.00, 500.00, 1, 6.00, 'daily', 'active');
+INSERT INTO `appliances` (`id`, `office_id`, `name`, `brand_model`, `voltage`, `wattage`, `quantity`, `daily_operating_hours`, `status`) VALUES
+(1, 1, 'Split AC 2HP', 'Carrier Inverter', 220.00, 1800.00, 2, 8.00, 'active'),
+(2, 3, 'Desktop Workstation PC', 'Dell OptiPlex 7090', 220.00, 250.00, 30, 9.50, 'active'),
+(3, 2, 'LED Ceiling Panel 40W', 'Philips MasterLED', 220.00, 40.00, 10, 10.00, 'active'),
+(4, 2, 'Water Dispenser', 'Hanabishi Hot/Cold', 220.00, 500.00, 1, 6.00, 'active');
 
 -- 8. APPLIANCE USAGE RECORDS SEED
 INSERT INTO `appliance_usage_records` (`id`, `appliance_id`, `recorded_by`, `hours_per_day`, `days_per_week`, `usage_date`) VALUES

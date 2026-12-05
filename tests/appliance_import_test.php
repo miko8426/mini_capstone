@@ -63,7 +63,7 @@ CREATE TABLE appliances (
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     daily_operating_hours DECIMAL(5,2) NOT NULL DEFAULT 0,
-    usage_frequency TEXT NOT NULL DEFAULT 'daily',
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
     status_changed_on DATE NULL,
@@ -75,7 +75,7 @@ SQL);
 $pdo->exec("INSERT INTO campuses (id, name, code) VALUES (1, 'Main Campus', 'MC')");
 $pdo->exec("INSERT INTO offices (id, campus_id, room_number, name) VALUES (1, 1, 'SH-101', 'EE Lab')");
 
-$service = new ApplianceImportService(new Appliance($pdo), new Organization($pdo));
+$service = new ApplianceImportService(new Appliance($pdo), new Organization($pdo), $pdo);
 
 $parseCsv = static function (string $csv): array {
     $path = tempnam(sys_get_temp_dir(), 'eco_import_') . '.csv';
@@ -88,22 +88,22 @@ $parseCsv = static function (string $csv): array {
 
 echo "Template\n";
 $template = $service->templateCsv();
-check('template keeps the original headings', str_contains($template, 'Daily Hours') && str_contains($template, 'Wattage (W)'));
+$templateHeader = str_getcsv((string) strtok(substr($template, 3), "\r\n"), ',', '"', '');
+check('the template header is the column list', $templateHeader === array_values(ApplianceImportService::COLUMNS));
+check('the template follows the campus sheet table, then its own fields', array_slice($templateHeader, 0, 12) === [
+    'Office Equipment Type', 'Brand / Model', 'Serial Number', 'Status', 'Quantity',
+    'Rating (Watts)', 'Year Purchase', 'Operation Hours per Day', 'Days per Month',
+    'Campus', 'Assigned Location', 'Remarks',
+]);
 
-echo "\nTemplate example rows\n";
-$namedTemplate = $service->templateCsv('EE Lab', 'Main Campus');
+echo "\nTemplate has no sample rows\n";
 $templatePath = tempnam(sys_get_temp_dir(), 'eco_tpl_') . '.csv';
-file_put_contents($templatePath, $namedTemplate);
+file_put_contents($templatePath, $template);
 $templateParsed = (new ApplianceImportService())->parse($templatePath, 'template.csv');
 unlink($templatePath);
-check('the template carries two example rows', $templateParsed['errors'] === [] && count($templateParsed['rows']) === 2);
-check('the examples show a running and a parked unit', ($templateParsed['rows'][0]['values']['status'] ?? '') === 'Operational'
-    && ($templateParsed['rows'][1]['values']['status'] ?? '') === 'Non-Operational');
-$templateValidated = $service->validate($templateParsed['rows'], []);
-check('the example rows pass validation unchanged', $templateValidated['valid'] === 2 && $templateValidated['invalid'] === 0);
-
-$placeholderTemplate = $service->templateCsv();
-check('without a registered office the template still explains itself', str_contains($placeholderTemplate, 'Your Office'));
+check('the template carries headings only', $templateParsed['rows'] === []
+    && str_contains(implode(' ', $templateParsed['errors']), 'No data rows'));
+check('the template has a single line', count(preg_split('/\r\n|\n/', trim(substr($template, 3)))) === 1);
 
 echo "\nOlder files\n";
 $oldCsv = <<<'CSV'
@@ -113,6 +113,59 @@ CSV;
 $oldParsed = $parseCsv($oldCsv);
 $oldValidated = $service->validate($oldParsed['rows'], []);
 check('a file without the newer columns still imports', $oldValidated['valid'] === 1);
+
+echo "\nAn unknown office is created on import\n";
+$singleCampus = $service->validate($parseCsv(<<<'CSV'
+Appliance Name,Office,Quantity,Voltage (V),Wattage (W),Hours per Day
+Stand Fan,Storage Room,1,220,60,8
+CSV)['rows'], []);
+check('a sheet without a Campus column uses the only campus', ($singleCampus['rows'][0]['data']['_new_office'] ?? '') === 'Storage Room'
+    && ($singleCampus['rows'][0]['data']['_new_office_campus'] ?? '') === 'Main Campus');
+
+$pdo->exec("INSERT INTO campuses (id, name, code) VALUES (2, 'North Campus', 'NC')");
+$noCampus = $service->validate($parseCsv(<<<'CSV'
+Appliance Name,Office,Quantity,Voltage (V),Wattage (W),Hours per Day
+Monitor,Library Office,1,220,30,8
+CSV)['rows'], []);
+check('with several campuses an unknown office still asks for one', $noCampus['rows'][0]['data'] === null
+    && str_contains(implode(' ', $noCampus['rows'][0]['errors']), 'cannot be created without a campus'));
+$chosenCampus = $service->validate($parseCsv(<<<'CSV'
+Appliance Name,Office,Quantity,Voltage (V),Wattage (W),Hours per Day
+Monitor,Library Office,1,220,30,8
+CSV)['rows'], [], 2);
+check('the campus chosen on the import page files the new office', ($chosenCampus['rows'][0]['data']['_new_office_campus'] ?? '') === 'North Campus'
+    && (int) ($chosenCampus['rows'][0]['data']['campus_id'] ?? 0) === 2);
+$pdo->exec("DELETE FROM campuses WHERE id = 2");
+
+$newOfficeCsv = <<<'CSV'
+Appliance Name,Campus,Office,Quantity,Voltage (V),Wattage (W),Hours per Day,Days per Month
+Projector,Main Campus,Research Office,2,220,300,6,20
+Router,Main Campus,Research Office,1,220,15,24,30
+CSV;
+$newOfficeValidated = $service->validate($parseCsv($newOfficeCsv)['rows'], []);
+check('an office that is not registered yet no longer fails validation', $newOfficeValidated['valid'] === 2
+    && $newOfficeValidated['invalid'] === 0);
+check('the row records the office it will create', ($newOfficeValidated['rows'][0]['data']['_new_office'] ?? '') === 'Research Office'
+    && ($newOfficeValidated['rows'][0]['data']['_new_office_campus'] ?? '') === 'Main Campus');
+
+$newOfficeSaved = $service->persist($newOfficeValidated['rows'], null);
+check('the import reports the office it created', $newOfficeSaved['offices'] === 1
+    && $newOfficeSaved['inserted'] === 2 && $newOfficeSaved['errors'] === []);
+$researchOffice = $pdo->query("SELECT * FROM offices WHERE name = 'Research Office'")->fetch();
+check('the office is created once for the rows that share it', $researchOffice !== false
+    && (int) $pdo->query("SELECT COUNT(*) FROM offices WHERE name = 'Research Office'")->fetchColumn() === 1);
+check('the office belongs to the row campus and waits for its room', (int) $researchOffice['campus_id'] === 1
+    && $researchOffice['room_number'] === 'Unassigned');
+check('both appliances are assigned to the new office', (int) $pdo->query(
+    'SELECT COUNT(*) FROM appliances WHERE office_id = ' . (int) $researchOffice['id']
+)->fetchColumn() === 2);
+
+$reimported = $service->validate($parseCsv($newOfficeCsv)['rows'], []);
+check('importing the same sheet again finds the created office', ($reimported['rows'][0]['data']['_new_office'] ?? 'x') === ''
+    && (int) ($reimported['rows'][0]['data']['office_id'] ?? 0) === (int) $researchOffice['id']);
+$reimportedSaved = $service->persist($reimported['rows'], null);
+check('the second import creates no second office', $reimportedSaved['offices'] === 0
+    && $reimportedSaved['updated'] === 2 && $reimportedSaved['errors'] === []);
 
 echo "\n{$checks} checks, {$failures} failure(s)\n";
 exit($failures === 0 ? 0 : 1);

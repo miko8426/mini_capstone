@@ -85,7 +85,7 @@ CREATE TABLE appliances (
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     daily_operating_hours DECIMAL(5,2) NOT NULL DEFAULT 0,
-    usage_frequency TEXT NOT NULL DEFAULT 'daily',
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
     status_changed_on DATE NULL,

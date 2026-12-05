@@ -71,7 +71,7 @@ CREATE TABLE appliances (
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     daily_operating_hours DECIMAL(5,2) NOT NULL DEFAULT 0,
-    usage_frequency TEXT NOT NULL DEFAULT 'daily',
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
     status_changed_on DATE NULL,
@@ -99,6 +99,7 @@ CREATE TABLE consumption_snapshots (
     quantity INTEGER NOT NULL,
     wattage DECIMAL(10,2) NOT NULL,
     daily_operating_hours DECIMAL(5,2) NOT NULL,
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     days_in_period DECIMAL(6,2) NOT NULL,
     total_kwh DECIMAL(14,4) NOT NULL,
     rate_per_kwh DECIMAL(10,4) NOT NULL,
@@ -270,10 +271,13 @@ $service->persist($again['rows'], '2026-01', 1, 'JANUARY-2026-HSHS-1.csv');
 $after = (int) $pdo->query('SELECT COUNT(*) FROM consumption_snapshots')->fetchColumn();
 check('no second record is added for the same month', $before === $after);
 
-echo "\nAn unregistered location is reported, not guessed\n";
+echo "\nAn unregistered location is queued for creation\n";
 $unknownOffice = $service->validate($parseCsv(str_replace('BSIS FACULTY OFFICE', 'UNKNOWN OFFICE', $sheet))['rows'], []);
-check('an unregistered location is refused', $unknownOffice['rows'][0]['data'] === null
-    && str_contains(implode(' ', $unknownOffice['rows'][0]['errors']), 'add the office first'));
+check('an unregistered location is accepted and marked for creation', $unknownOffice['valid'] === 3
+    && $unknownOffice['invalid'] === 0
+    && ($unknownOffice['rows'][0]['data']['_new_office'] ?? '') === 'UNKNOWN OFFICE');
+check('the new office takes the campus the sheet is filed under',
+    ($unknownOffice['rows'][0]['data']['_new_office_campus'] ?? '') === 'CHMSU_TALISAY(MAIN-CAMPUS)');
 
 echo "\n----------------------------------------\n";
 echo "{$checks} checks, {$failures} failure(s)\n";

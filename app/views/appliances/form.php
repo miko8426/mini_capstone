@@ -97,20 +97,18 @@ $selectedOffice = (int) $value('office_id', 0);
                                    value="<?= View::e($value('wattage')) ?>">
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label" for="daily_operating_hours">Daily Operating Hours <span class="text-danger">*</span></label>
+                            <label class="form-label" for="daily_operating_hours">Hours per Day <span class="text-danger">*</span></label>
                             <input type="number" class="form-control" id="daily_operating_hours" name="daily_operating_hours"
                                    step="0.01" min="0" max="24" required
                                    value="<?= View::e($value('daily_operating_hours', '8')) ?>">
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label" for="usage_frequency">Usage Frequency <span class="text-danger">*</span></label>
-                            <select class="form-select" id="usage_frequency" name="usage_frequency" required>
-                                <?php foreach ($frequencies as $frequency): ?>
-                                    <option value="<?= View::e($frequency) ?>"<?= (string) $value('usage_frequency', 'daily') === $frequency ? ' selected' : '' ?>>
-                                        <?= View::e(ucfirst($frequency)) ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
+                            <label class="form-label" for="days_per_month">Days per Month</label>
+                            <input type="number" class="form-control" id="days_per_month" name="days_per_month"
+                                   step="0.5" min="0" max="31"
+                                   placeholder="For example 22"
+                                   value="<?= View::e($value('days_per_month')) ?>">
+                            <div class="form-text">Leave blank for a unit that is not running.</div>
                         </div>
                         <div class="col-12">
                             <label class="form-label" for="remarks">Remarks</label>

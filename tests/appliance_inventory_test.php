@@ -58,7 +58,7 @@ CREATE TABLE appliances (
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     daily_operating_hours DECIMAL(5,2) NOT NULL DEFAULT 0,
-    usage_frequency TEXT NOT NULL DEFAULT 'daily',
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
     status_changed_on DATE NULL,
@@ -92,7 +92,6 @@ $applianceId = $appliances->create([
     'wattage' => 1800,
     'quantity' => 2,
     'daily_operating_hours' => 8,
-    'usage_frequency' => 'daily',
     'status' => 'active',
 ]);
 check('create returns an id', $applianceId > 0);
@@ -109,7 +108,6 @@ $secondId = $appliances->create([
     'wattage' => 250,
     'quantity' => 30,
     'daily_operating_hours' => 9.5,
-    'usage_frequency' => 'daily',
     'status' => 'under_maintenance',
 ]);
 check('second appliance created in another office', $secondId > 0);
@@ -123,7 +121,6 @@ $updated = $appliances->update($secondId, [
     'wattage' => 300,
     'quantity' => 25,
     'daily_operating_hours' => 10,
-    'usage_frequency' => 'weekly',
     'status' => 'active',
 ]);
 $edited = $appliances->find($secondId);
@@ -167,7 +164,6 @@ for ($i = 1; $i <= 15; $i++) {
         'wattage' => 40,
         'quantity' => 1,
         'daily_operating_hours' => 5,
-        'usage_frequency' => 'daily',
         'status' => 'active',
     ]);
 }

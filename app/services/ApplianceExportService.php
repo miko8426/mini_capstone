@@ -47,22 +47,19 @@ class ApplianceExportService
         // One value per ApplianceImportService::COLUMNS entry, in that order.
         return [
             '', // Office Equipment Type is not stored on the appliance
-            (string) ($appliance['name'] ?? ''),
             (string) ($appliance['brand_model'] ?? ''),
             (string) ($appliance['serial_number'] ?? ''),
+            (string) ($appliance['status'] ?? ''),
+            (string) (int) ($appliance['quantity'] ?? 0),
+            self::number((float) ($appliance['wattage'] ?? 0)),
+            ($appliance['year_purchased'] ?? null) !== null ? (string) (int) $appliance['year_purchased'] : '',
+            self::number((float) ($appliance['daily_operating_hours'] ?? 0)),
+            ($appliance['days_per_month'] ?? null) !== null ? self::number((float) $appliance['days_per_month']) : '',
             (string) ($appliance['campus_name'] ?? ''),
             (string) ($appliance['office_name'] ?? ''),
-            (string) (int) ($appliance['quantity'] ?? 0),
-            self::number((float) ($appliance['voltage'] ?? 0)),
-            self::number((float) ($appliance['wattage'] ?? 0)),
-            self::number((float) ($appliance['daily_operating_hours'] ?? 0)),
-            '', // days per month belongs to a monthly import
-            ($appliance['year_purchased'] ?? null) !== null ? (string) (int) $appliance['year_purchased'] : '',
-            (string) ($appliance['usage_frequency'] ?? ''),
-            (string) ($appliance['status'] ?? ''),
             (string) ($appliance['remarks'] ?? ''),
-            '', // consumption per day is derived
-            '', // total consumption belongs to a monthly import
+            (string) ($appliance['name'] ?? ''),
+            self::number((float) ($appliance['voltage'] ?? 0)),
         ];
     }
 

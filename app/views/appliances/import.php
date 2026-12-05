@@ -12,6 +12,8 @@ $old = $old ?? [];
 $monthFrom = $monthFrom ?? ($old['month_from'] ?? date('Y-m'));
 $monthTo = $monthTo ?? ($old['month_to'] ?? date('Y-m'));
 $maxMonths = (int) ($maxMonths ?? 24);
+$newOfficeCampus = (int) ($newOfficeCampus ?? 0);
+$campuses = is_array($campuses ?? null) ? $campuses : [];
 
 $previewMonths = is_array($preview['months'] ?? null) ? array_values($preview['months']) : [];
 $previewFrom = $previewMonths !== [] ? (string) $previewMonths[0] : '';
@@ -70,6 +72,21 @@ $rowValue = static function (array $row, string $key): string {
                                 added a second time.
                             </div>
                         </div>
+                        <div class="col-12">
+                            <label class="form-label" for="import_new_office_campus">Campus for offices the file creates</label>
+                            <select class="form-select" id="import_new_office_campus" name="new_office_campus">
+                                <option value="0">Use each row's Campus column</option>
+                                <?php foreach ($campuses as $campus): ?>
+                                    <option value="<?= (int) $campus['id'] ?>"<?= $newOfficeCampus === (int) $campus['id'] ? ' selected' : '' ?>>
+                                        <?= View::e((string) $campus['name']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text">
+                                An Assigned Location that is not registered yet is created under this campus, or under the
+                                Campus the row itself names.
+                            </div>
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="import_file">CSV or Excel file</label>
@@ -89,8 +106,8 @@ $rowValue = static function (array $row, string $key): string {
                         </a>
                     </div>
                     <div class="form-text">
-                        The template has the expected headings and two example rows: one running unit and one that is
-                        not running. Replace or delete the examples before importing.
+                        The template has the expected headings and nothing else: fill in one row per appliance
+                        below them, then save the file as CSV.
                     </div>
                 </form>
 
@@ -123,12 +140,14 @@ $rowValue = static function (array $row, string $key): string {
                 </div>
                 <p class="text-muted small mb-0 mt-2">
                     The monthly equipment sheet works as-is: <code>Office Equipment Type</code>, <code>Brand/Model</code>,
-                    <code>Status</code>, <code>Quantity</code>, <code>Rating (Watts)</code>, <code>Hours per Day</code>,
+                    <code>Status</code>, <code>Quantity</code>, <code>Rating (Watts)</code>, <code>Operation Hours per Day</code>,
                     <code>Days per Month</code>, <code>Assigned Location</code>, <code>Consumption per Day (kWh)</code> and
                     <code>Total Consumption</code> are all read. <code>Operational</code> maps to <em>active</em> and
                     <code>Non-Operational</code> to <em>under maintenance</em>. Consumption per Day is checked against
-                    quantity x watts x hours, and the total against consumption x days. Frequency defaults to
-                    <em>daily</em>. Blank rows are ignored.
+                    quantity x watts x hours, and the total against consumption x days. An Assigned Location the
+                    system does not know yet is created under the
+                    row's Campus when the import is confirmed, so the sheet's offices do not have to be
+                    registered first. Blank rows are ignored.
                 </p>
             </div>
         </div>
@@ -162,6 +181,12 @@ $rowValue = static function (array $row, string $key): string {
                         <span class="badge text-bg-light text-dark"><?= number_format(count($previewMonths)) ?> month<?= count($previewMonths) === 1 ? '' : 's' ?></span>
                         <span class="badge text-bg-warning text-dark"><?= number_format((int) $preview['overwrite']) ?> will overwrite</span>
                         <span class="badge text-bg-info text-dark"><?= number_format((int) $preview['create']) ?> will be new</span>
+                        <?php $newOffices = is_array($preview['new_offices'] ?? null) ? $preview['new_offices'] : []; ?>
+                        <?php if ($newOffices !== []): ?>
+                            <span class="badge text-bg-primary" title="<?= View::e(implode(', ', $newOffices)) ?>">
+                                <?= number_format(count($newOffices)) ?> new office<?= count($newOffices) === 1 ? '' : 's' ?> will be created
+                            </span>
+                        <?php endif; ?>
                     </div>
 
                     <div class="table-responsive" style="max-height: 24rem; overflow-y: auto;">
@@ -206,6 +231,14 @@ $rowValue = static function (array $row, string $key): string {
                                                     <span class="badge text-bg-warning text-dark">Overwrite</span>
                                                 <?php else: ?>
                                                     <span class="badge text-bg-info text-dark">New</span>
+                                                <?php endif; ?>
+                                                <?php if (($row['data']['_new_office'] ?? '') !== ''): ?>
+                                                    <div class="text-muted small mt-1">
+                                                        Creates the office <strong><?= View::e((string) $row['data']['_new_office']) ?></strong>
+                                                        <?php if (($row['data']['_new_office_campus'] ?? '') !== ''): ?>
+                                                            under <?= View::e((string) $row['data']['_new_office_campus']) ?>
+                                                        <?php endif; ?>
+                                                    </div>
                                                 <?php endif; ?>
                                                 <?php if ((int) ($row['merged_rows'] ?? 0) > 0): ?>
                                                     <div class="text-muted small mt-1">

@@ -6,6 +6,9 @@ $displayStatus = $isArchived ? 'archived' : (string) $appliance['status'];
 $quantity = max(1, (int) $appliance['quantity']);
 $wattage = (float) $appliance['wattage'];
 $hours = (float) $appliance['daily_operating_hours'];
+$daysPerMonth = isset($appliance['days_per_month']) && $appliance['days_per_month'] !== null
+    ? (float) $appliance['days_per_month']
+    : null;
 $dailyPerUnit = ($wattage * $hours) / 1000;
 $dailyTotal = $dailyPerUnit * $quantity;
 ?>
@@ -44,8 +47,11 @@ $dailyTotal = $dailyPerUnit * $quantity;
                     <dt class="col-sm-5">Wattage</dt>
                     <dd class="col-sm-7"><?= number_format($wattage, 2) ?> W</dd>
 
-                    <dt class="col-sm-5">Daily Operating Hours</dt>
+                    <dt class="col-sm-5">Hours per Day</dt>
                     <dd class="col-sm-7"><?= number_format($hours, 2) ?> hour<?= $hours == 1.0 ? '' : 's' ?></dd>
+
+                    <dt class="col-sm-5">Days per Month</dt>
+                    <dd class="col-sm-7"><?= $daysPerMonth === null ? '&mdash;' : number_format($daysPerMonth, 2) . ' day' . ($daysPerMonth == 1.0 ? '' : 's') ?></dd>
 
                     <dt class="col-sm-5">Unit details</dt>
                     <dd class="col-sm-7">
@@ -55,9 +61,6 @@ $dailyTotal = $dailyPerUnit * $quantity;
                             <div class="text-muted"><?= View::e($appliance['remarks']) ?></div>
                         <?php endif; ?>
                     </dd>
-
-                    <dt class="col-sm-5">Usage Frequency</dt>
-                    <dd class="col-sm-7"><?= View::e(ucfirst((string) $appliance['usage_frequency'])) ?></dd>
 
                     <dt class="col-sm-5">Date Added</dt>
                     <dd class="col-sm-7"><?= View::e(date('M j, Y g:i A', strtotime((string) $appliance['created_at']))) ?></dd>
@@ -99,8 +102,13 @@ $dailyTotal = $dailyPerUnit * $quantity;
                     <strong><?= number_format($dailyTotal, 3) ?> kWh</strong>
                 </div>
                 <div class="d-flex justify-content-between">
-                    <span>All units / 30 days</span>
-                    <strong><?= number_format($dailyTotal * 30, 2) ?> kWh</strong>
+                    <?php if ($daysPerMonth !== null): ?>
+                        <span>All units / month (<?= number_format($daysPerMonth, 2) ?> days)</span>
+                        <strong><?= number_format($dailyTotal * $daysPerMonth, 2) ?> kWh</strong>
+                    <?php else: ?>
+                        <span>All units / 30 days</span>
+                        <strong><?= number_format($dailyTotal * 30, 2) ?> kWh</strong>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>

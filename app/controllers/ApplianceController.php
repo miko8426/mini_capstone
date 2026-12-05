@@ -105,6 +105,9 @@ class ApplianceController extends BaseController
 
         $monthFrom = trim((string) ($_POST['month_from'] ?? ''));
         $monthTo = trim((string) ($_POST['month_to'] ?? ''));
+        // Offices the file introduces are filed under this campus; the sheet's
+        // own Campus column still wins per row.
+        $newOfficeCampus = (int) ($_POST['new_office_campus'] ?? 0);
 
         try {
             $file = $this->uploadedImportFile();
@@ -114,7 +117,7 @@ class ApplianceController extends BaseController
             if ($parsed['errors'] !== []) {
                 $errors = $parsed['errors'];
             } else {
-                $validated = $service->validate($parsed['rows'], Auth::scope());
+                $validated = $service->validate($parsed['rows'], Auth::scope(), $newOfficeCampus);
                 $valid = array_values(array_filter(
                     $validated['rows'],
                     static fn (array $row): bool => $row['errors'] === [] && $row['data'] !== null
@@ -129,6 +132,7 @@ class ApplianceController extends BaseController
                     'merged' => $validated['merged'],
                     'overwrite' => count(array_filter($valid, static fn (array $row): bool => $row['existing'])),
                     'create' => count(array_filter($valid, static fn (array $row): bool => !$row['existing'])),
+                    'new_offices' => $this->newOfficeNames($valid),
                 ];
 
                 // Confirmation reloads the parsed rows from the session so the
@@ -137,6 +141,7 @@ class ApplianceController extends BaseController
                     'file' => $file['name'],
                     'months' => $months,
                     'rows' => $parsed['rows'],
+                    'campus_id' => $newOfficeCampus,
                     'created' => time(),
                 ]);
             }
@@ -152,6 +157,7 @@ class ApplianceController extends BaseController
             'file' => $_FILES['import_file']['name'] ?? '',
             'month_from' => $monthFrom,
             'month_to' => $monthTo,
+            'new_office_campus' => $newOfficeCampus,
         ]);
     }
 
@@ -183,7 +189,8 @@ class ApplianceController extends BaseController
         }
 
         $service = new ApplianceImportService();
-        $validated = $service->validate($stored['rows'], Auth::scope());
+        $newOfficeCampus = (int) ($stored['campus_id'] ?? 0);
+        $validated = $service->validate($stored['rows'], Auth::scope(), $newOfficeCampus);
         $importable = array_values(array_filter(
             $validated['rows'],
             static fn (array $row): bool => $row['errors'] === [] && $row['data'] !== null
@@ -195,8 +202,10 @@ class ApplianceController extends BaseController
             'rows' => $validated['rows'],
             'valid' => $validated['valid'],
             'invalid' => $validated['invalid'],
+            'merged' => $validated['merged'],
             'overwrite' => count(array_filter($importable, static fn (array $row): bool => $row['existing'])),
             'create' => count(array_filter($importable, static fn (array $row): bool => !$row['existing'])),
+            'new_offices' => $this->newOfficeNames($importable),
         ];
 
         if ($importable === []) {
@@ -218,6 +227,7 @@ class ApplianceController extends BaseController
                 'file' => (string) ($stored['file'] ?? ''),
                 'month_from' => $months[0],
                 'month_to' => $months[count($months) - 1],
+                'new_office_campus' => $newOfficeCampus,
             ]);
             return;
         }
@@ -252,6 +262,13 @@ class ApplianceController extends BaseController
                 $result['months'] === 1 ? '' : 's'
             );
         }
+        if (($result['offices'] ?? 0) > 0) {
+            $message .= sprintf(
+                ' %d office%s created automatically.',
+                $result['offices'],
+                $result['offices'] === 1 ? '' : 's'
+            );
+        }
         foreach ($result['warnings'] as $warning) {
             $message .= ' ' . $warning;
         }
@@ -274,19 +291,10 @@ class ApplianceController extends BaseController
     {
         $this->guardManage();
 
-        // The example rows name an office the user already has, so the
-        // downloaded file can be imported as soon as the sample rows are
-        // replaced.
-        $offices = $this->organization->offices(Auth::scope());
-        $office = $offices[0] ?? null;
-
         header('Content-Type: text/csv; charset=UTF-8');
         header('Content-Disposition: attachment; filename="appliance-import-template.csv"');
         header('Cache-Control: no-store');
-        echo (new ApplianceImportService())->templateCsv(
-            (string) ($office['name'] ?? ''),
-            (string) ($office['campus_name'] ?? '')
-        );
+        echo (new ApplianceImportService())->templateCsv();
         exit;
     }
 
@@ -471,7 +479,6 @@ class ApplianceController extends BaseController
             'campuses' => $this->organization->campuses(Auth::scope()),
             'offices' => $this->scopedOffices(),
             'statuses' => Appliance::STATUSES,
-            'frequencies' => Appliance::USAGE_FREQUENCIES,
             'csrfToken' => Session::generateCsrfToken(),
         ]);
     }
@@ -495,7 +502,7 @@ class ApplianceController extends BaseController
             'voltage' => (float) ($input['voltage'] ?? 0),
             'wattage' => (float) ($input['wattage'] ?? 0),
             'daily_operating_hours' => (float) ($input['daily_operating_hours'] ?? 0),
-            'usage_frequency' => (string) ($input['usage_frequency'] ?? ''),
+            'days_per_month' => trim((string) ($input['days_per_month'] ?? '')),
             'status' => (string) ($input['status'] ?? ''),
         ];
         $errors = [];
@@ -565,11 +572,17 @@ class ApplianceController extends BaseController
         }
 
         if ($data['daily_operating_hours'] < 0 || $data['daily_operating_hours'] > 24) {
-            $errors[] = 'Daily operating hours must be between 0 and 24.';
+            $errors[] = 'Hours per day must be between 0 and 24.';
         }
 
-        if (!in_array($data['usage_frequency'], Appliance::USAGE_FREQUENCIES, true)) {
-            $errors[] = 'Select a valid usage frequency.';
+        // Days per month is optional: a unit that is not running has none, and
+        // an empty box means "not recorded" rather than zero days.
+        if ($data['days_per_month'] !== ''
+            && (!is_numeric($data['days_per_month'])
+                || (float) $data['days_per_month'] < 0
+                || (float) $data['days_per_month'] > 31)) {
+            $errors[] = 'Days per month must be a number between 0 and 31.';
+            $data['days_per_month'] = '';
         }
 
         if (!in_array($data['status'], Appliance::STATUSES, true)) {
@@ -647,6 +660,8 @@ class ApplianceController extends BaseController
             'old' => $old,
             'monthFrom' => (string) ($old['month_from'] ?? date('Y-m')),
             'monthTo' => (string) ($old['month_to'] ?? date('Y-m')),
+            'newOfficeCampus' => (int) ($old['new_office_campus'] ?? 0),
+            'campuses' => $this->organization->campuses(Auth::scope()),
             'maxMonths' => self::MAX_IMPORT_MONTHS,
             'columns' => ApplianceImportService::COLUMNS,
             'requiredColumns' => ApplianceImportService::REQUIRED_COLUMNS,
@@ -654,6 +669,27 @@ class ApplianceController extends BaseController
             'maxBytes' => ApplianceImportService::MAX_BYTES,
             'csrfToken' => Session::generateCsrfToken(),
         ]);
+    }
+
+    /**
+     * Offices the previewed rows would create, named once each.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, string>
+     */
+    private function newOfficeNames(array $rows): array
+    {
+        $names = [];
+        foreach ($rows as $row) {
+            $name = trim((string) ($row['data']['_new_office'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $key = mb_strtolower($name);
+            $names[$key] = $names[$key] ?? $name;
+        }
+
+        return array_values($names);
     }
 
     /**

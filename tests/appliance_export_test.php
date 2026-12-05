@@ -64,7 +64,7 @@ CREATE TABLE appliances (
     wattage DECIMAL(10,2) NOT NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     daily_operating_hours DECIMAL(5,2) NOT NULL DEFAULT 0,
-    usage_frequency TEXT NOT NULL DEFAULT 'daily',
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     status TEXT DEFAULT 'active',
     archived_at TIMESTAMP NULL,
     status_changed_on DATE NULL,
@@ -86,7 +86,7 @@ $splitAc = $appliances->create([
     'voltage' => 220,
     'wattage' => 1500,
     'daily_operating_hours' => 9.5,
-    'usage_frequency' => 'daily',
+    'days_per_month' => 22,
     'status' => 'active',
 ]);
 
@@ -98,7 +98,6 @@ $deskLamp = $appliances->create([
     'voltage' => 220,
     'wattage' => 20,
     'daily_operating_hours' => 4,
-    'usage_frequency' => 'occasional',
     'status' => 'under_maintenance',
 ]);
 
@@ -110,7 +109,6 @@ $oldFan = $appliances->create([
     'voltage' => 220,
     'wattage' => 60,
     'daily_operating_hours' => 6,
-    'usage_frequency' => 'daily',
     'status' => 'active',
 ]);
 $appliances->archive($oldFan);
@@ -156,9 +154,9 @@ check(
     str_getcsv($lines[0] ?? '', ',', '"', '') === array_values(ApplianceImportService::COLUMNS)
 );
 check('one line per appliance follows the header', count($lines) === 3);
-check('headings cover every importable column', str_contains($lines[0] ?? '', 'Daily Hours')
-    && str_contains($lines[0] ?? '', 'Wattage (W)')
-    && str_contains($lines[0] ?? '', 'Frequency'));
+check('headings cover every importable column', str_contains($lines[0] ?? '', 'Operation Hours per Day')
+    && str_contains($lines[0] ?? '', 'Rating (Watts)')
+    && str_contains($lines[0] ?? '', 'Appliance Name'));
 
 $empty = $export->csv([]);
 check('an empty inventory still exports the header row', substr_count(trim(substr($empty, 3)), "\n") === 0);
@@ -175,10 +173,11 @@ check('whole numbers have no trailing zeros', ($split['values']['voltage'] ?? ''
     && ($split['values']['wattage'] ?? '') === '1500'
     && ($split['values']['quantity'] ?? '') === '2');
 check('half hours keep their decimal', ($split['values']['daily_operating_hours'] ?? '') === '9.5');
+check('days per month are written back', ($split['values']['days_per_month'] ?? '') === '22');
 $lamp = $byName($parsed['rows'], 'Desk Lamp');
 check('an empty brand stays empty', ($lamp['values']['brand_model'] ?? null) === '');
-check('frequency and status carry their stored values', ($lamp['values']['usage_frequency'] ?? '') === 'occasional'
-    && ($lamp['values']['status'] ?? '') === 'under_maintenance');
+check('an appliance without days per month exports a blank cell', ($lamp['values']['days_per_month'] ?? null) === '');
+check('status carries its stored value', ($lamp['values']['status'] ?? '') === 'under_maintenance');
 
 echo "\nRound trip through import validation\n";
 $pdo->exec('DELETE FROM appliances');
@@ -197,8 +196,7 @@ check('the numbers read back unchanged', ($data['Split AC, "Big"']['wattage'] ??
     && ($data['Split AC, "Big"']['daily_operating_hours'] ?? 0.0) === 9.5
     && ($data['Desk Lamp']['quantity'] ?? 0) === 3);
 check('the office resolves to the same record', ($data['Desk Lamp']['office_id'] ?? 0) === 2);
-check('frequency and status read back unchanged', ($data['Desk Lamp']['usage_frequency'] ?? '') === 'occasional'
-    && ($data['Desk Lamp']['status'] ?? '') === 'under_maintenance');
+check('status reads back unchanged', ($data['Desk Lamp']['status'] ?? '') === 'under_maintenance');
 
 echo "\nNumber formatting\n";
 check('220.00 becomes 220', ApplianceExportService::number(220.0) === '220');

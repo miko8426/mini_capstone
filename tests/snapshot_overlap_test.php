@@ -74,6 +74,7 @@ CREATE TABLE consumption_snapshots (
     quantity INTEGER NOT NULL,
     wattage DECIMAL(10,2) NOT NULL,
     daily_operating_hours DECIMAL(5,2) NOT NULL,
+    days_per_month DECIMAL(4,2) NULL DEFAULT NULL,
     days_in_period INTEGER NOT NULL,
     total_kwh DECIMAL(14,4) NOT NULL,
     rate_per_kwh DECIMAL(10,4) NOT NULL,
